@@ -290,7 +290,7 @@ export class OwaSettingTab extends PluginSettingTab {
       .setDesc("Optional. Your existing Characters and Notes note. Leave blank to detect a note whose name contains Characters and Notes.")
       .addText((text) =>
         text
-          .setPlaceholder("Luan Book 1 -- Characters and Notes.md")
+          .setPlaceholder("Characters and Notes.md")
           .setValue(this.plugin.settings.canonSourcePath)
           .onChange(async (value) => {
             this.plugin.settings.canonSourcePath = value.trim();
