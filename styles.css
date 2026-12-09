@@ -1,0 +1,655 @@
+/* Wavy underlines for suggestions ---------------------------------------- */
+
+.cm-editor .og-issue {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.cm-editor .og-issue.og-spelling {
+  text-decoration-color: #e5484d;
+}
+.cm-editor .og-issue.og-grammar {
+  text-decoration-color: #f76b15;
+}
+.cm-editor .og-issue.og-punctuation {
+  text-decoration-color: #eab308;
+}
+.cm-editor .og-issue.og-clarity {
+  text-decoration-color: #3b82f6;
+}
+.cm-editor .og-issue.og-conciseness {
+  text-decoration-color: #14b8a6;
+}
+.cm-editor .og-issue.og-style {
+  text-decoration-color: #8b5cf6;
+}
+.cm-editor .og-issue.og-tone {
+  text-decoration-color: #ec4899;
+}
+
+/* Hover card ------------------------------------------------------------- */
+
+.ollama-grammar-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+  min-width: 240px;
+  padding: 10px 12px;
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  color: var(--text-normal);
+}
+
+.og-tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.og-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.og-badge.og-spelling {
+  color: #e5484d;
+}
+.og-badge.og-grammar {
+  color: #f76b15;
+}
+.og-badge.og-punctuation {
+  color: #b45309;
+}
+.og-badge.og-clarity {
+  color: #3b82f6;
+}
+.og-badge.og-conciseness {
+  color: #0d9488;
+}
+.og-badge.og-style {
+  color: #8b5cf6;
+}
+.og-badge.og-tone {
+  color: #db2777;
+}
+
+.og-tooltip-explanation {
+  color: var(--text-muted);
+}
+
+.og-tooltip-change {
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+
+.og-original {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  white-space: pre-wrap;
+}
+
+.og-suggestion {
+  color: var(--text-success, #16a34a);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.og-tooltip-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.og-tooltip-actions button {
+  cursor: pointer;
+}
+
+/* Status bar ------------------------------------------------------------- */
+
+.og-status-bar {
+  cursor: pointer;
+}
+
+/* OWA status bar ------------------------------------------------------- */
+
+.owa-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.owa-status-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.owa-status-icon.is-working svg {
+  animation: owa-spin 1s linear infinite;
+}
+
+.owa-status-text {
+  white-space: nowrap;
+}
+
+.owa-status-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+}
+
+.owa-status-nav.is-hidden {
+  display: none;
+}
+
+.owa-status-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.owa-status-nav-button:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  border-radius: 3px;
+}
+
+.owa-status-nav-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+@keyframes owa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* OWA panel ------------------------------------------------------------ */
+
+.owa-view {
+  padding: 12px;
+  font-size: var(--font-ui-small);
+}
+
+.owa-header {
+  margin-bottom: 10px;
+}
+
+.owa-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.owa-title-row h2 {
+  margin: 0;
+  font-size: 1.1em;
+  line-height: 1.3;
+}
+
+.owa-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.owa-status-pill.is-working {
+  color: var(--text-accent);
+}
+
+.owa-spinner {
+  display: inline-flex;
+  align-items: center;
+}
+
+.owa-spinner svg {
+  animation: owa-spin 1s linear infinite;
+}
+
+.owa-summary {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-grammar-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.owa-grammar-indicator.is-hidden {
+  display: none;
+}
+
+.owa-grammar-indicator .owa-spinner svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Progress ------------------------------------------------------------- */
+
+.owa-work {
+  margin: 10px 0;
+  padding: 10px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.owa-work-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.owa-work-row .owa-spinner svg {
+  width: 15px;
+  height: 15px;
+}
+
+.owa-work-stage {
+  font-weight: 600;
+}
+
+.owa-work-count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.owa-progress {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--background-modifier-border);
+}
+
+.owa-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--interactive-accent);
+  transition: width 0.25s ease;
+}
+
+.owa-work-detail {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-work .owa-cancel {
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+/* Tabs and actions ----------------------------------------------------- */
+
+.owa-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 10px 0 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.owa-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 5px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.owa-tab:hover {
+  color: var(--text-normal);
+}
+
+.owa-tab.is-active {
+  color: var(--text-normal);
+  border-bottom-color: var(--interactive-accent);
+}
+
+.owa-actions,
+.owa-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+.owa-actions button,
+.owa-review-actions button {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.owa-button-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.owa-btn-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.owa-button-with-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.owa-bible-summary {
+  margin: 4px 0 8px;
+  color: var(--text-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.owa-empty {
+  padding: 10px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* Review list ---------------------------------------------------------- */
+
+.owa-group {
+  margin-bottom: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  overflow: hidden;
+}
+
+.owa-group-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  background: var(--background-secondary);
+  font-weight: 600;
+}
+
+.owa-group-count {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.owa-proposal {
+  display: flex;
+  gap: 8px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.owa-checkbox {
+  margin: 3px 0 0;
+  flex: 0 0 auto;
+}
+
+.owa-proposal-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.owa-proposal-text {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.owa-attr {
+  color: var(--text-normal);
+}
+
+.owa-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.owa-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.owa-vis-select {
+  height: 18px;
+  padding: 0 2px 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.owa-vis-canon {
+  color: var(--text-success, #16a34a);
+}
+
+.owa-vis-secret {
+  color: #a855f7;
+}
+
+.owa-vis-planned {
+  color: #d97706;
+}
+
+.owa-vis-belief {
+  color: #0d9488;
+}
+
+.owa-vis-lie {
+  color: #ef4444;
+}
+
+.owa-vis-intentional {
+  color: #db2777;
+}
+
+.owa-kind,
+.owa-origin {
+  color: var(--text-faint);
+}
+
+.owa-source {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-family: var(--font-monospace);
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+
+.owa-quote {
+  margin-top: 5px;
+  padding-left: 8px;
+  border-left: 2px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-style: italic;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.owa-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.owa-link-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Conflicts ------------------------------------------------------------ */
+
+.owa-conflict {
+  margin-bottom: 8px;
+  padding: 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.owa-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.owa-conflict-entity {
+  font-weight: 700;
+}
+
+.owa-conflict-attribute {
+  color: var(--text-accent);
+}
+
+.owa-confidence {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.owa-conflict-explanation {
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.owa-conflict-values {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-evidence {
+  margin-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.owa-evidence-row {
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--background-modifier-border);
+}
+
+.owa-evidence-row:last-child {
+  border-bottom: none;
+}
+
+.owa-evidence-text {
+  margin-top: 3px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.owa-conflict-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.owa-conflict-actions button {
+  font-size: 11px;
+}
+
+/* Modals --------------------------------------------------------------- */
+
+.owa-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.owa-warning {
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-error);
+  color: var(--text-error);
+  font-size: 12px;
+}
+
+.owa-preview-modal .modal-content {
+  max-height: 70vh;
+}
+
+.owa-preview {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 10px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

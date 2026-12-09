@@ -1,0 +1,24 @@
+{
+  "name": "obsidian-ollama-grammar",
+  "version": "0.2.0",
+  "description": "Grammar, style and vault-wide continuity review in Obsidian, powered by Ollama.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+  },
+  "keywords": [
+    "obsidian",
+    "ollama",
+    "grammar",
+    "writing"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.11.30",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.21.5",
+    "obsidian": "latest",
+    "typescript": "^5.4.5"
+  }
+}

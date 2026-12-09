@@ -1,0 +1,304 @@
+# Ollama Writing Assistant (OWA)
+
+A local-first writing assistant for Obsidian with two jobs:
+
+1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and **Dismiss**, and optional checking while you type.
+2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Conflicts tab that reports only real contradictions.
+
+Everything runs through one Ollama chat model. The plugin ID and folder remain `ollama-grammar` so existing installs keep working; the display name is **Ollama Writing Assistant (OWA)**.
+
+The default host is `http://mimir.local:11434` and the default model is `gemma4:26b`, with temperature `0` and `think: false`.
+
+## Features
+
+- Wavy, colour-coded underlines for spelling, grammar, punctuation, clarity, concision, style and tone.
+- Hover a suggestion to see the original text, the replacement and an explanation. Accept applies one edit; Dismiss hides it.
+- Automatic checks are debounced and scoped to the current paragraph or the whole note.
+- Long text is split into paragraph-aware chunks. The status bar and the OWA panel show progress.
+- Frontmatter, fenced code blocks and inline code are masked with spaces so offsets stay stable.
+- The OWA side panel has a **Review** tab for proposed Story Bible facts and a **Conflicts** tab for contradictions.
+- Facts are classified with Obsidian callout tags: `[!canon]`, `[!secret]`, `[!planned]`, `[!belief]`, `[!lie]` and `[!intentional]`.
+- Every proposal has a checkbox, a visibility dropdown, its source quote and an **Open** button that jumps to the source.
+- **Preview** shows the proposed Story Bible before anything is written.
+- **Accept selected** writes only after you click it. A backup of the existing Story Bible is made first, and the plugin refuses to write if the file changed underneath the review.
+- The seed note (`Characters and Notes`) is only read. It is never modified after seeding.
+- A cloud model asks for consent **once per operation**, not once per chunk.
+- A spinner runs in the status bar while work is in progress. The panel has a progress bar and a **Cancel** button. Cancel is cooperative: the current request finishes, then the loop stops.
+
+## Requirements
+
+- Obsidian 1.4 or newer (desktop only, because it talks to Ollama).
+- Ollama reachable on this machine or your LAN, with at least one chat model:
+
+```bash
+ollama serve
+ollama pull gemma4:26b
+```
+
+Reasoning models such as Gemma 4 and Qwen 3.8 need `think: false`; otherwise they can spend the whole response on hidden reasoning. OWA sends this by default.
+
+## Build and install
+
+```bash
+npm install
+npm run build
+```
+
+`npm run build` runs the TypeScript type check and produces `main.js`.
+
+To install into a vault:
+
+```bash
+mkdir -p "/path/to/YourVault/.obsidian/plugins/ollama-grammar"
+cp main.js manifest.json styles.css "/path/to/YourVault/.obsidian/plugins/ollama-grammar/"
+```
+
+Then open Obsidian → **Settings → Community plugins**, reload the plugin list if needed, and enable **Ollama Writing Assistant**. Because the folder ID is still `ollama-grammar`, an existing enable entry keeps working.
+
+After replacing `main.js` or `styles.css` in a running vault, reload OWA by toggling it off and on under **Settings → Community plugins**, or restart Obsidian. A reload is also required after updating the plugin to pick up new commands and status-bar controls.
+
+For development, run `npm run dev` in one terminal and symlink the project folder into the vault's plugins directory:
+
+```bash
+ln -s "$PWD" "/path/to/YourVault/.obsidian/plugins/ollama-grammar"
+```
+
+## Usage Guide
+
+This is the end-to-end guide to using OWA. The [Reference](#reference) sections below cover the Story Bible format, how checking works, settings and limitations in more detail.
+
+### 1. Before you start
+
+1. Start Ollama and confirm the host and model under **Settings → Ollama Writing Assistant**.
+2. Set **Model** to the model you want to use. OWA uses the same model for grammar and continuity.
+3. Leave **Temperature** at `0` unless you deliberately want variation.
+4. Enable continuity features if you want the Story Bible and conflict checking.
+5. Open the OWA panel with the **book-open** ribbon icon or the **Open panel** command. The panel normally opens automatically after a scan or when pending facts or conflicts exist.
+
+The status bar shows the active note's suggestion count and pending Story Bible facts; conflicts appear there when no suggestions or pending facts are shown. Click the status-bar text to open the OWA panel. When the active note has suggestions, two chevron buttons also appear next to the count; they move to the previous or next suggestion.
+
+### 2. Check grammar and style
+
+- **While typing:** if **Check while typing** is enabled, OWA waits for the configured pause, then checks the current paragraph or the whole note.
+- **Opening a note:** opening or switching to a note does not start a check by itself. Automatic checking is triggered by a document change. To check a note immediately after opening it, run **Check writing (selection or note)** or click the spell-check ribbon icon.
+- **Manual check:** run **Check writing (selection or note)**. If text is selected, only the selection is checked; otherwise the whole note is checked.
+- **Panel button:** click **Check grammar** in the OWA panel's action row to check the whole current note immediately. It ignores any selection and does not change settings or text. While the check runs, a small **Checking grammar…** spinner appears in the panel header.
+- **Current paragraph:** run **Check current paragraph** to check only the paragraph under the cursor.
+- **Apply or dismiss:** hover a wavy underline to open the card. **Accept** replaces the highlighted text; **Dismiss** removes the suggestion without changing the text.
+- **Apply all:** run **Apply all suggestions in the active note** to apply every displayed suggestion in one undoable step.
+- **Clear:** run **Clear suggestions in the active note** to remove the underlines without changing the text.
+- **Long notes:** OWA splits long text into paragraph-aware chunks and checks each chunk. The status bar and panel show progress.
+
+### 3. Move between suggestions
+
+Scrolling around looking for underlines is not necessary.
+
+- **Status bar:** when the active note has suggestions, use the small **‹** and **›** buttons next to the OWA count to jump to the previous or next issue.
+- **Command palette:** run **Go to next grammar suggestion** or **Go to previous grammar suggestion**.
+- **Editor menu:** right-click in the note and choose **OWA: next suggestion** or **OWA: previous suggestion**.
+- **Keyboard:** OWA does not assign default hotkeys for these commands. Open **Settings → Hotkeys**, search for “grammar suggestion”, and assign your own keys.
+
+When you jump to an issue, OWA scrolls it into view, places the cursor after it so another jump advances, and shows a notice such as `OWA 3/7 Grammar: “teh” → “the”`. Navigation does not change the text. Hover the underline to accept or dismiss it, or use **Apply all**.
+
+If a note has no suggestions, OWA reports that there is nothing to move to. Run a grammar check first.
+
+### 4. Seed the Story Bible
+
+The Story Bible is the single source of truth for continuity. The first step is seeding it from your canon/reference note.
+
+1. Open the OWA panel.
+2. Click **Seed Story Bible**. OWA reads the seed note (by default, the note whose name contains `Characters and Notes`) and proposes normalized facts.
+3. Review the facts in the **Review** tab. Uncheck anything that is not canon, change a visibility with the dropdown, and use **Preview** to inspect the whole proposed file.
+4. Click **Accept selected**. If `Story Bible.md` does not exist, OWA creates it. If it already exists, OWA merges the new bullets into the existing file and backs it up first.
+
+The seed note is only read; it is never modified. After seeding, the Story Bible becomes the source of truth. You can edit it by hand at any time; see [Edit the Story Bible by hand](#8-edit-the-story-bible-by-hand).
+
+### 5. Review proposed facts
+
+The **Review** tab is a queue, not an autosave.
+
+- Each proposal shows a checkbox, a visibility dropdown, its source quote and an **Open** button that jumps to the source text.
+- Change a proposal's visibility before accepting if the fact is secret, planned, a belief, a lie or an intentional inconsistency.
+- Use **Preview** to see the complete proposed Story Bible.
+- Click **Accept selected** to write the checked facts. OWA creates a backup of the existing Story Bible first.
+- **Dismiss selected** removes proposals you do not want. Dismissed facts are remembered so a later scan does not keep proposing them.
+- **Select all**, **Clear** and the per-proposal checkboxes control the current batch.
+- Remaining proposals keep their base revision updated after an accepted batch, so you can accept in several passes.
+
+If the Story Bible changed after the proposals were prepared, OWA refuses to accept them and asks you to seed or scan again. This prevents overwriting manual edits.
+
+### 6. Scan chapters and extract facts
+
+To compare the Story Bible with existing chapters:
+
+- **Scan vault** checks every Markdown file that is not excluded, chunk by chunk. The Story Bible, the seed note and `.obsidian/` are always excluded. Configure extra exclusions under **Excluded files and folders**.
+- **Extract current note** checks only the active note. Use this for a quick test or after editing one chapter.
+- New facts appear in the **Review** tab. Facts that conflict with an established single-valued fact are not offered as additions; they are kept for the **Conflicts** tab.
+- Accept or dismiss the proposals as described above.
+- When you edit a chapter, its cached facts become stale. Re-extract that chapter (**Extract current note**) or rescan (**Scan vault**) before checking continuity, or use **Fixed — re-check** on a specific conflict.
+
+A full scan of a long book can take tens of minutes on a 26B model. The panel shows progress, and **Cancel** stops after the current request. Completed files stay cached; the interrupted file is retried on the next scan.
+
+### 7. Check continuity and resolve conflicts
+
+1. Accept enough facts into the Story Bible so it has at least one fact.
+2. Click **Check continuity**. OWA re-reads the Story Bible, compares it with the cached chapter facts, and asks the model to adjudicate the candidates.
+3. Open the **Conflicts** tab. Each card shows the entity, attribute, confidence, explanation, values, evidence quotes and **Open** buttons.
+
+**Resolving a conflict**
+
+- **If the prose is wrong:** edit the chapter, then click **Fixed — re-check** on the conflict card. OWA re-extracts only the changed source chapters cited by that conflict, re-parses the Story Bible and repeats the adjudication. If the contradiction is gone, the card disappears; if it remains, the card stays with refreshed evidence. This action does not add new facts to the Review queue.
+- **If the Story Bible is wrong:** edit the Story Bible and save it, then click **Fixed — re-check** or **Check continuity**. Both re-parse the Story Bible first.
+- **If the difference is intentional:** click **Not an issue**. This stores an ignore key so the same conflict does not reappear. If you ignored something by mistake, use **Reset ignored conflicts** under Settings → Review queue.
+- **For a full refresh:** use **Extract current note** or **Scan vault**, then **Check continuity**. This also proposes new facts for review.
+
+A conflict is a snapshot, not a permanent task. There is no separate “resolved” state to clean up: when a later check no longer finds a contradiction, the card disappears. **Not an issue** is different from **Fixed — re-check**: the former suppresses a known false positive, while the latter verifies that your edit actually removed the contradiction.
+
+The checker only reports contradictions for single-valued attributes such as hair colour, eye colour, height, age, skin colour, build, occupation and breast size. It does not report facts that are merely missing from a chapter. Secrets, plans, beliefs, lies and intentional inconsistencies are treated as context, not automatic errors.
+
+### 8. Edit the Story Bible by hand
+
+The Story Bible is a normal Markdown note. You can edit values, add bullets, remove facts or change callout tags manually.
+
+- OWA re-parses the Story Bible when you save it (the panel fact count updates) and before every continuity operation: **Seed Story Bible**, **Check continuity**, **Fixed — re-check**, **Scan vault**, **Extract current note** and **Accept selected**.
+- Adding, removing or changing a fact in the recognized format is enough; there is no separate import step.
+- **Pending proposals:** accept them before editing the Story Bible, or rescan/extract afterwards. If the file changed after the proposals were prepared, OWA refuses to accept them to avoid overwriting your edit.
+- **Active operations:** do not edit the Story Bible while a scan or check is running. Wait for it to finish, save your changes, then run **Check continuity**.
+- **Renaming:** if you rename the file, update **Settings → Story Bible path** and run **Check continuity** or reload.
+- **Backups:** OWA creates a backup only when it writes the file itself. Manual edits are not backed up by OWA; use Obsidian's file recovery.
+- Fact bullets must use the documented callouts and headings. Prose outside the callouts is preserved but is not treated as canon. See [Story Bible format](#story-bible-format).
+
+The six visibility tags are:
+
+- `[!canon]` — true and established.
+- `[!secret]` — true but hidden from the point-of-view character or not yet revealed.
+- `[!planned]` — a future event or intended change.
+- `[!belief]` — a sincere opinion, claim, rumour or unreliable perception.
+- `[!lie]` — a deliberate false statement by a character; not objective truth. Use `[!belief]` when the character sincerely believes it, and `[!lie]` when the character knows it is false.
+- `[!intentional]` — a deliberate metafictional inconsistency such as a disguise, unreliable narration or retcon.
+
+### 9. Progress, cancellation and remote models
+
+The status bar shows the current stage and a spinner while work is running, for example `OWA: scanning chapters 14/60`. While a grammar check is running, the OWA panel header also shows a small **Checking grammar…** spinner. The panel shows a progress bar, the current file, a message and a **Cancel** button. Cancelling stops after the current request because Obsidian's `requestUrl` cannot abort an in-flight HTTP call. Completed files stay cached; the current file is retried on the next scan.
+
+Local models keep text on your network. If the configured model is remote, OWA asks for consent once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing. The provider's retention policy is outside OWA's control.
+
+### 10. Commands and hotkeys
+
+Search the command palette for “OWA” or the command name below.
+
+| Command | What it does |
+| --- | --- |
+| Open panel | Opens the OWA side panel. |
+| Check writing (selection or note) | Checks the selection if there is one, otherwise the whole note. |
+| Check current paragraph | Checks only the paragraph under the cursor. |
+| Apply all suggestions in the active note | Applies every displayed grammar suggestion in one undoable step. |
+| Clear suggestions in the active note | Removes underlines without changing text. |
+| Go to next grammar suggestion | Scrolls to the next wavy underline and shows its replacement. |
+| Go to previous grammar suggestion | Same, backwards. |
+| Story Bible: seed from canon note | Extracts facts from the seed note and puts them in the Review tab. |
+| Story Bible: extract facts from current note | Does the same for the active note. |
+| Continuity: scan vault for facts | Scans every non-excluded Markdown file. |
+| Continuity: check for contradictions | Compares chapter facts with the Story Bible. |
+| Story Bible: open | Opens the Story Bible if it exists. |
+
+The editor right-click menu also contains **Check writing with OWA**, **OWA: next suggestion**, **OWA: previous suggestion**, **OWA: extract facts from this note** and **Open Ollama Writing Assistant**.
+
+No hotkeys are assigned by default for the suggestion-navigation commands or the continuity commands. Assign your own under **Settings → Hotkeys**.
+
+## Reference
+
+### Story Bible format
+
+The Story Bible is a normal Markdown note at the vault root by default. Facts are bullets inside visibility callouts under category and entity headings:
+
+```md
+# Story Bible
+
+> Seeded from [[Characters and Notes]] on 2026-01-01.
+> Classify facts with [!canon], [!secret], [!planned], [!belief], [!lie] or [!intentional] callouts.
+
+# Characters
+
+## Example Character
+
+> [!canon]
+> - **Hair color:** black — [[Chapter 1]]
+> - **Eye color:** brown — [[Chapter 1]]
+
+> [!secret]
+> - **Hidden debt:** owes money to the antagonist — [[Chapter 4]]
+
+> [!planned]
+> - **Hair color:** becomes blonde after the dye scene — [[Chapter 7]]
+
+> [!lie]
+> - **Claimed age:** says she is 21, but the Story Bible says 19 — [[Chapter 2]]
+```
+
+Source links in the bullets are preserved. OWA strips them when comparing values but keeps them for navigation.
+
+### How continuity checking works
+
+1. **Seed extraction** converts the author's canon note into one concise fact per bullet. It includes physical description, family, background, relationships, skills, possessions, plot hooks and explicit details; the canon note is not treated as ordinary prose.
+2. **Chapter extraction** is deliberately selective. It looks for continuity-critical facts: appearance, age, family, relationships, possessions, abilities, locations, world rules and genuine changes.
+3. **Deduplication** compares normalized entity, attribute, value and visibility. Existing Story Bible facts and pending proposals are skipped.
+4. **Conflict candidates** are groups of facts about the same entity and the same **single-valued** attribute. Examples include hair colour, eye colour, height, age, skin colour, build, occupation and breast size. Broad buckets such as Possessions, Relationships, Skills and Backstory can legitimately contain many facts, so they are not treated as contradictory just because values differ.
+5. **Adjudication** sends the evidence to the model with the relevant Story Bible section. The model returns `contradiction`, `compatible`, `explained` or `insufficient`, with a confidence. Only `contradiction` at or above **Minimum conflict confidence** (default 0.6) is shown.
+6. **Evidence** in the Conflicts tab lists every cited fact with its visibility, source link, quote and an **Open** button.
+
+### Safety and privacy
+
+- The Story Bible is written only after **Accept selected**. The Review tab is a queue, not an autosave.
+- Existing Story Bibles are backed up to the plugin folder as `Story Bible backup <timestamp>.md`. The ten most recent backups are kept.
+- Before writing, OWA checks that the Story Bible hash still matches the revision the proposals were prepared against. If you edited the file during review, it asks you to rescan instead of overwriting your changes.
+- Manual Story Bible edits are not backed up by OWA; use Obsidian's file recovery. OWA creates a backup only when it writes the file itself.
+- The seed note is never modified.
+- Local models keep text on your network. If the configured model is remote (the Ollama model entry has a `remote_host`, or the model name contains `cloud`), OWA shows a consent dialog once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing.
+- The continuity cache lives in `.obsidian/plugins/ollama-grammar/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
+
+### Settings
+
+- **Ollama host** and **Model** — one model for grammar and continuity. **List models** and **Test** are provided.
+- **Disable model thinking** — recommended for reasoning models.
+- **Temperature** — 0 by default.
+- **Check while typing**, **Automatic check scope**, **Pause before checking** — grammar behaviour.
+- **Maximum characters per request** — chunk size for grammar and continuity.
+- **Enable continuity features** — turns the Story Bible commands and panel behaviour on or off.
+- **Story Bible path** — default `Story Bible.md`.
+- **Seed note path** — optional. Leave blank to auto-detect a note whose name contains `Characters and Notes`.
+- **Excluded files and folders** — one per line. Defaults include `Templates/`, `.trash/` and `AGENTS.md`. The Story Bible, the seed note and `.obsidian/` are always excluded from scans.
+- **Minimum conflict confidence** — default 0.6.
+- **Open panel after scans** — default on.
+- **Review queue** — open the panel, reset dismissed facts, reset ignored conflicts.
+- **Show status bar item** — hides the spinner/status item when off.
+
+### Notes and limitations
+
+- The model can be wrong. Read a fact or a conflict before acting on it, especially names, titles and domain-specific terms.
+- Continuity is intentionally conservative: it focuses on single-valued attributes. A contradiction buried in a broad attribute such as “Possessions” or “Relationships” may not be flagged. You can still add the fact to the Story Bible and review it by hand.
+- The seed extraction is broad, but it is one model pass. If a canon detail is important, check that it appears in the Review tab before accepting; you can also add bullets to the Story Bible manually.
+- Scanning a full book is slow on a 26B model. The current vault has roughly 360,000 characters of chapters, which is dozens of requests and can take tens of minutes. Use **Extract current note** for a quick check, or a smaller model for scanning.
+- Automatic grammar checking is debounced and does not start a second request while one is already running for that editor. Large models may be too slow for comfortable live checking.
+- Cloud models proxied through Ollama may send text outside your network. OWA asks once per operation, but the provider's retention policy is outside its control.
+- The plugin is desktop-only in the manifest because it targets a server on the local network.
+
+### Project layout
+
+```
+manifest.json              plugin metadata (ID stays ollama-grammar)
+src/main.ts                lifecycle, commands, grammar orchestration, status bar
+src/editor.ts              CodeMirror decorations, hover card, accept/dismiss
+src/prompt.ts              grammar prompt, JSON schema, masking, chunking
+src/ollama.ts               Ollama HTTP client and remote-model detection
+src/settings.ts            settings model and settings tab
+src/continuity/types.ts    Story Bible, proposal, conflict and work types
+src/continuity/util.ts     hashing, normalization, quote lookup, attribute keys
+src/continuity/bible.ts    Story Bible parser, renderer and merge logic
+src/continuity/prompts.ts  seed, chapter and adjudication prompts/schemas
+src/continuity/cache.ts    hidden cache and Story Bible backups
+src/continuity/service.ts  seed, scan, extract, accept, conflict orchestration
+src/continuity/view.ts     Review/Conflicts side panel
+src/continuity/consent.ts  cloud-model consent dialog
+styles.css                 underlines, tooltip, panel, progress and modal styling
+```

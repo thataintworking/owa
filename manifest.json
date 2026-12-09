@@ -1,0 +1,10 @@
+{
+  "id": "ollama-grammar",
+  "name": "Ollama Writing Assistant (OWA)",
+  "version": "0.2.0",
+  "minAppVersion": "1.4.0",
+  "description": "Grammar, style and vault-wide continuity review powered by your Ollama server.",
+  "author": "Ron",
+  "authorUrl": "",
+  "isDesktopOnly": true
+}

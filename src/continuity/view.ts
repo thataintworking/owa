@@ -1,0 +1,521 @@
+import {
+  ItemView,
+  MarkdownView,
+  Modal,
+  Notice,
+  TFile,
+  setIcon,
+  type App,
+  type WorkspaceLeaf,
+} from "obsidian";
+import type OwaPlugin from "../main";
+import { VISIBILITIES, type Conflict, type Fact, type Proposal, type Visibility } from "./types";
+import { findQuote, sourceLabel } from "./util";
+
+export const OWA_VIEW_TYPE = "owa-panel";
+
+type Tab = "review" | "conflicts";
+
+function button(
+  parent: HTMLElement,
+  text: string,
+  onClick: () => void,
+  options: { cls?: string; disabled?: boolean; icon?: string } = {},
+): HTMLButtonElement {
+  const el = parent.createEl("button", { cls: options.cls });
+  if (options.icon) {
+    el.addClass("owa-button-with-icon");
+    const icon = el.createSpan({ cls: "owa-btn-icon" });
+    setIcon(icon, options.icon);
+  }
+  el.appendText(text);
+  el.disabled = Boolean(options.disabled);
+  el.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (!el.disabled) onClick();
+  });
+  return el;
+}
+
+function badge(parent: HTMLElement, text: string, cls = ""): HTMLElement {
+  return parent.createSpan({ text, cls: `owa-badge ${cls}`.trim() });
+}
+
+function factText(parent: HTMLElement, fact: Fact): void {
+  if (fact.attribute && fact.attribute !== "general") {
+    const strong = parent.createEl("strong", { text: `${fact.attribute}: ` });
+    strong.addClass("owa-attr");
+    parent.appendText(fact.value);
+  } else {
+    parent.appendText(fact.value);
+  }
+}
+
+class PreviewModal extends Modal {
+  constructor(
+    app: App,
+    private readonly heading: string,
+    private readonly content: string,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.titleEl.setText(this.heading);
+    this.contentEl.addClass("owa-preview-modal");
+    const pre = this.contentEl.createEl("pre", { cls: "owa-preview" });
+    pre.setText(this.content);
+  }
+}
+
+export class OwaView extends ItemView {
+  private tab: Tab = "review";
+  private unchecked = new Set<string>();
+  private unsubscribe: (() => void) | null = null;
+  private unsubscribeGrammar: (() => void) | null = null;
+  private grammarIndicator: HTMLElement | null = null;
+
+  constructor(
+    leaf: WorkspaceLeaf,
+    private readonly plugin: OwaPlugin,
+  ) {
+    super(leaf);
+  }
+
+  getViewType(): string {
+    return OWA_VIEW_TYPE;
+  }
+
+  getDisplayText(): string {
+    return "Ollama Writing Assistant (OWA)";
+  }
+
+  getIcon(): string {
+    return "book-open";
+  }
+
+  async onOpen(): Promise<void> {
+    this.addAction("file-text", "Open Story Bible", () => {
+      void this.plugin.service.openStoryBible();
+    });
+    this.addAction("list-checks", "Check continuity", () => {
+      void this.plugin.service.checkContinuity();
+    });
+    this.addAction("refresh-cw", "Scan vault for facts", () => {
+      void this.plugin.service.scanVault();
+    });
+    this.unsubscribe = this.plugin.service.onChange(() => this.render());
+    this.unsubscribeGrammar = this.plugin.onGrammarStateChange(() => {
+      this.updateGrammarIndicator();
+    });
+    this.render();
+  }
+
+  async onClose(): Promise<void> {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.unsubscribeGrammar?.();
+    this.unsubscribeGrammar = null;
+    this.grammarIndicator = null;
+  }
+
+  private get service() {
+    return this.plugin.service;
+  }
+
+  private selectedIds(proposals: Proposal[]): string[] {
+    return proposals.filter((proposal) => !this.unchecked.has(proposal.id)).map((proposal) => proposal.id);
+  }
+
+  private renderGrammarAction(parent: HTMLElement): void {
+    const buttonEl = button(parent, "Check grammar", () => void this.plugin.checkCurrentNote(), {
+      icon: "spell-check",
+    });
+    buttonEl.title = "Check the whole current note";
+  }
+
+  private render(): void {
+    const scroll = this.contentEl.scrollTop;
+    this.contentEl.empty();
+    this.contentEl.addClass("owa-view");
+
+    const focus = this.service.consumePanelFocus();
+    if (focus) this.tab = focus;
+
+    const proposals = this.service.getProposals();
+    const conflicts = this.service.getConflicts();
+    const work = this.service.getWork();
+    const settings = this.plugin.settings;
+    const bible = this.service.getBibleFactSummary();
+
+    const ids = new Set(proposals.map((proposal) => proposal.id));
+    for (const id of [...this.unchecked]) {
+      if (!ids.has(id)) this.unchecked.delete(id);
+    }
+
+    this.renderHeader(work, proposals, conflicts);
+    if (work.working) this.renderProgress(work);
+
+    if (!settings.continuityEnabled) {
+      const grammarActions = this.contentEl.createDiv({ cls: "owa-actions" });
+      this.renderGrammarAction(grammarActions);
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "Continuity features are disabled. Enable them under Settings → Ollama Writing Assistant → Story Bible and continuity.",
+      });
+      this.contentEl.scrollTop = scroll;
+      return;
+    }
+
+    const tabs = this.contentEl.createDiv({ cls: "owa-tabs" });
+    const reviewTab = tabs.createEl("button", {
+      text: `Review (${proposals.length})`,
+      cls: `owa-tab${this.tab === "review" ? " is-active" : ""}`,
+    });
+    reviewTab.addEventListener("click", () => {
+      this.tab = "review";
+      this.render();
+    });
+    const conflictsTab = tabs.createEl("button", {
+      text: `Conflicts (${conflicts.length})`,
+      cls: `owa-tab${this.tab === "conflicts" ? " is-active" : ""}`,
+    });
+    conflictsTab.addEventListener("click", () => {
+      this.tab = "conflicts";
+      this.render();
+    });
+
+    const actions = this.contentEl.createDiv({ cls: "owa-actions" });
+    this.renderGrammarAction(actions);
+    button(actions, "Seed Story Bible", () => void this.service.seedStoryBible(), {
+      cls: "mod-cta",
+      disabled: work.working,
+      icon: "book-plus",
+    });
+    button(actions, "Scan vault", () => void this.service.scanVault(), {
+      disabled: work.working,
+      icon: "search",
+    });
+    button(actions, "Extract current note", () => void this.service.extractCurrentNote(), {
+      disabled: work.working,
+      icon: "file-search",
+    });
+    button(actions, "Check continuity", () => void this.service.checkContinuity(), {
+      disabled: work.working || bible.facts === 0,
+      icon: "list-checks",
+    });
+    if (bible.exists) {
+      button(actions, "Open Story Bible", () => void this.service.openStoryBible(), {
+        icon: "file-text",
+      });
+    }
+
+    this.contentEl.createEl("div", {
+      cls: "owa-bible-summary",
+      text: bible.exists
+        ? `Story Bible: ${bible.path} · ${bible.facts} fact${bible.facts === 1 ? "" : "s"}`
+        : `Story Bible not created yet · ${bible.path}`,
+    });
+
+    if (this.tab === "review") {
+      this.renderReview(proposals, work.working);
+    } else {
+      this.renderConflicts(conflicts, work.working);
+    }
+
+    this.contentEl.scrollTop = scroll;
+  }
+
+  private renderHeader(
+    work: ReturnType<OwaView["service"]["getWork"]>,
+    proposals: Proposal[],
+    conflicts: Conflict[],
+  ): void {
+    const header = this.contentEl.createDiv({ cls: "owa-header" });
+    const titleRow = header.createDiv({ cls: "owa-title-row" });
+    titleRow.createEl("h2", { text: "Ollama Writing Assistant" });
+
+    const status = titleRow.createSpan({ cls: "owa-status-pill" });
+    if (work.working) {
+      status.addClass("is-working");
+      const icon = status.createSpan({ cls: "owa-spinner" });
+      setIcon(icon, "loader-2");
+      status.appendText(" Working");
+    } else if (proposals.length > 0) {
+      status.appendText(`${proposals.length} pending`);
+    } else if (conflicts.length > 0) {
+      status.appendText(`${conflicts.length} conflicts`);
+    } else {
+      status.appendText("Ready");
+    }
+
+    header.createEl("div", {
+      cls: "owa-summary",
+      text: `${this.plugin.settings.model} at ${this.plugin.settings.host}`,
+    });
+
+    const grammar = header.createDiv({ cls: "owa-grammar-indicator is-hidden" });
+    const spinner = grammar.createSpan({ cls: "owa-spinner" });
+    setIcon(spinner, "loader-2");
+    grammar.createSpan({ text: "Checking grammar…" });
+    this.grammarIndicator = grammar;
+    this.updateGrammarIndicator();
+  }
+
+  private updateGrammarIndicator(): void {
+    this.grammarIndicator?.classList.toggle(
+      "is-hidden",
+      !this.plugin.isGrammarChecking(),
+    );
+  }
+
+  private renderProgress(work: ReturnType<OwaView["service"]["getWork"]>): void {
+    const box = this.contentEl.createDiv({ cls: "owa-work" });
+    const row = box.createDiv({ cls: "owa-work-row" });
+    const spinner = row.createSpan({ cls: "owa-spinner" });
+    setIcon(spinner, "loader-2");
+    row.createSpan({ cls: "owa-work-stage", text: work.stage });
+    if (work.total > 1) {
+      row.createSpan({
+        cls: "owa-work-count",
+        text: `${Math.min(work.current, work.total)}/${work.total}`,
+      });
+    }
+
+    const progress = box.createDiv({ cls: "owa-progress" });
+    const fill = progress.createDiv({ cls: "owa-progress-fill" });
+    const percent = work.total > 0 ? Math.min(100, Math.round((work.current / work.total) * 100)) : 0;
+    fill.style.width = `${percent}%`;
+
+    const detail = [work.file, work.message].filter(Boolean).join(" · ");
+    if (detail) box.createEl("div", { cls: "owa-work-detail", text: detail });
+
+    button(box, "Cancel", () => this.service.cancel(), {
+      cls: "owa-cancel",
+      icon: "x",
+    });
+  }
+
+  private renderReview(proposals: Proposal[], working: boolean): void {
+    if (proposals.length === 0) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No pending facts. Seed the Story Bible from your canon note, or scan the vault to propose facts from chapters.",
+      });
+      return;
+    }
+
+    const selected = this.selectedIds(proposals);
+    const bar = this.contentEl.createDiv({ cls: "owa-review-actions" });
+    button(
+      bar,
+      `Accept selected (${selected.length})`,
+      () => void this.service.acceptProposals(selected),
+      { cls: "mod-cta", disabled: working || selected.length === 0, icon: "check" },
+    );
+    button(
+      bar,
+      "Dismiss selected",
+      () => void this.service.dismissProposals(selected),
+      { disabled: working || selected.length === 0, icon: "x" },
+    );
+    button(
+      bar,
+      "Select all",
+      () => {
+        this.unchecked.clear();
+        this.render();
+      },
+      { disabled: working },
+    );
+    button(
+      bar,
+      "Clear",
+      () => {
+        for (const proposal of proposals) this.unchecked.add(proposal.id);
+        this.render();
+      },
+      { disabled: working },
+    );
+    button(
+      bar,
+      "Preview",
+      () => {
+        void this.preview(selected);
+      },
+      { disabled: working || selected.length === 0, icon: "eye" },
+    );
+
+    const grouped = new Map<string, Proposal[]>();
+    for (const proposal of proposals) {
+      const key = `${proposal.fact.category}|${proposal.fact.entity}`;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key)!.push(proposal);
+    }
+
+    for (const [key, items] of grouped) {
+      const [category, entity] = key.split("|");
+      const details = this.contentEl.createEl("details", { cls: "owa-group" });
+      details.open = true;
+      const summary = details.createEl("summary", { cls: "owa-group-summary" });
+      summary.createSpan({ cls: "owa-group-entity", text: entity });
+      summary.createSpan({ cls: "owa-group-count", text: `${items.length} · ${category}` });
+
+      for (const proposal of items) {
+        const item = details.createDiv({ cls: "owa-proposal" });
+        const checkbox = item.createEl("input", { type: "checkbox", cls: "owa-checkbox" });
+        checkbox.checked = !this.unchecked.has(proposal.id);
+        checkbox.disabled = working;
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) this.unchecked.delete(proposal.id);
+          else this.unchecked.add(proposal.id);
+          this.render();
+        });
+
+        const body = item.createDiv({ cls: "owa-proposal-body" });
+        const text = body.createDiv({ cls: "owa-proposal-text" });
+        factText(text, proposal.fact);
+
+        const meta = body.createDiv({ cls: "owa-meta" });
+        const visibility = meta.createEl("select", {
+          cls: `owa-vis-select owa-vis-${proposal.fact.visibility}`,
+        });
+        visibility.title = "Fact visibility";
+        for (const option of VISIBILITIES) {
+          visibility.createEl("option", { value: option, text: option });
+        }
+        visibility.value = proposal.fact.visibility;
+        visibility.disabled = working;
+        visibility.addEventListener("change", () => {
+          void this.service.setProposalVisibility(proposal.id, visibility.value as Visibility);
+        });
+        badge(meta, proposal.fact.kind, "owa-kind");
+        badge(meta, proposal.origin, "owa-origin");
+        const source = proposal.fact.sources[0];
+        if (source) {
+          meta.createSpan({ cls: "owa-source", text: sourceLabel(source) });
+        }
+
+        const quote = source?.quote;
+        if (quote) {
+          body.createEl("div", { cls: "owa-quote", text: `“${quote}”` });
+        }
+        if (source) {
+          button(body, "Open", () => void this.openSource(proposal.fact), {
+            cls: "owa-link-button",
+            icon: "arrow-up-right",
+          });
+        }
+      }
+    }
+  }
+
+  private renderConflicts(conflicts: Conflict[], working: boolean): void {
+    if (conflicts.length === 0) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No contradictions found. Scan the vault and accept some facts into the Story Bible, then run Check continuity.",
+      });
+      return;
+    }
+
+    for (const conflict of conflicts) {
+      const card = this.contentEl.createDiv({ cls: "owa-conflict" });
+      const head = card.createDiv({ cls: "owa-conflict-head" });
+      head.createSpan({ cls: "owa-conflict-entity", text: conflict.entity });
+      head.createSpan({ cls: "owa-conflict-attribute", text: conflict.attribute });
+      badge(head, `${Math.round(conflict.confidence * 100)}%`, "owa-confidence");
+      card.createEl("div", { cls: "owa-conflict-explanation", text: conflict.explanation });
+      card.createEl("div", {
+        cls: "owa-conflict-values",
+        text: `Values: ${conflict.values.join("  ·  ")}`,
+      });
+
+      const evidence = card.createDiv({ cls: "owa-evidence" });
+      for (const fact of conflict.evidence) {
+        const row = evidence.createDiv({ cls: "owa-evidence-row" });
+        const body = row.createDiv({ cls: "owa-evidence-body" });
+        badge(body, fact.visibility, `owa-vis-${fact.visibility}`);
+        badge(body, fact.kind, "owa-kind");
+        const text = body.createDiv({ cls: "owa-evidence-text" });
+        factText(text, fact);
+        const source = fact.sources[0];
+        if (source) {
+          body.createEl("div", { cls: "owa-source", text: sourceLabel(source) });
+          if (source.quote) {
+            body.createEl("div", { cls: "owa-quote", text: `“${source.quote}”` });
+          }
+          button(body, "Open", () => void this.openSource(fact), {
+            cls: "owa-link-button",
+            icon: "arrow-up-right",
+          });
+        }
+      }
+
+      const actions = card.createDiv({ cls: "owa-conflict-actions" });
+      button(
+        actions,
+        "Fixed — re-check",
+        () => void this.service.recheckConflict(conflict.id),
+        { disabled: working, icon: "refresh-cw", cls: "mod-cta" },
+      );
+      button(
+        actions,
+        "Not an issue",
+        () => void this.service.ignoreConflict(conflict.id),
+        { disabled: working, icon: "check" },
+      );
+    }
+  }
+
+  private async preview(ids: string[]): Promise<void> {
+    if (ids.length === 0) {
+      new Notice("OWA: select at least one fact to preview.");
+      return;
+    }
+    const content = await this.service.previewProposals(ids);
+    new PreviewModal(this.app, "Proposed Story Bible changes", content).open();
+  }
+
+  private async openSource(fact: Fact): Promise<void> {
+    const source = fact.sources.find((item) => item.path);
+    if (!source) return;
+
+    const file = this.app.vault.getAbstractFileByPath(source.path);
+    if (!(file instanceof TFile)) {
+      new Notice(`OWA: source file not found: ${source.path}`);
+      return;
+    }
+
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(file);
+    const view = leaf.view;
+    if (!(view instanceof MarkdownView)) return;
+
+    const content = view.editor.getValue();
+    const candidates = [source.quote, fact.value]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .map((value) => value.replace(/^\*\*[^*]+\*\*\s*:?\s*/, "").trim());
+
+    let from: number | undefined;
+    let to: number | undefined;
+    for (const candidate of candidates) {
+      const location = findQuote(content, candidate);
+      if (location) {
+        from = location.from;
+        to = location.to;
+        break;
+      }
+    }
+    if (from === undefined || to === undefined) {
+      from = source.from;
+      to = source.to;
+    }
+    if (from === undefined || to === undefined) return;
+
+    const anchor = view.editor.offsetToPos(from);
+    const head = view.editor.offsetToPos(to);
+    view.editor.setSelection(anchor, head);
+    view.editor.scrollIntoView({ from: anchor, to: head }, true);
+  }
+}
