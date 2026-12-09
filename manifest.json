@@ -3,7 +3,7 @@
   "name": "Ollama Writing Assistant (OWA)",
   "version": "0.2.0",
   "minAppVersion": "1.4.0",
-  "description": "Grammar, style and vault-wide continuity review powered by your Ollama server.",
+  "description": "Grammar, style and vault-wide continuity review powered by Ollama or another OpenAI-compatible API.",
   "author": "Ron",
   "authorUrl": "",
   "isDesktopOnly": true

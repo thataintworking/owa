@@ -5,9 +5,9 @@ A local-first writing assistant for Obsidian with two jobs:
 1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and **Dismiss**, and optional checking while you type.
 2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Conflicts tab that reports only real contradictions.
 
-Everything runs through one Ollama chat model. The plugin ID and folder remain `ollama-grammar` so existing installs keep working; the display name is **Ollama Writing Assistant (OWA)**.
+Everything runs through one chat model. Ollama is the default and recommended provider; OWA can also use an OpenAI-compatible API. The plugin ID and folder remain `ollama-grammar` so existing installs keep working; the display name is **Ollama Writing Assistant (OWA)**.
 
-The default host is `http://mimir.local:11434` and the default model is `gemma4:26b`, with temperature `0` and `think: false`.
+The default provider is Ollama, with host `http://mimir.local:11434` and model `gemma4:26b`, temperature `0` and `think: false`.
 
 ## Features
 
@@ -22,18 +22,20 @@ The default host is `http://mimir.local:11434` and the default model is `gemma4:
 - **Preview** shows the proposed Story Bible before anything is written.
 - **Accept selected** writes only after you click it. A backup of the existing Story Bible is made first, and the plugin refuses to write if the file changed underneath the review.
 - The seed note (`Characters and Notes`) is only read. It is never modified after seeding.
-- A cloud model asks for consent **once per operation**, not once per chunk.
+- A remote model asks for consent **once per operation**, not once per chunk.
 - A spinner runs in the status bar while work is in progress. The panel has a progress bar and a **Cancel** button. Cancel is cooperative: the current request finishes, then the loop stops.
 
 ## Requirements
 
-- Obsidian 1.4 or newer (desktop only, because it talks to Ollama).
-- Ollama reachable on this machine or your LAN, with at least one chat model:
+- Obsidian 1.4 or newer (desktop only, because it talks to a model server).
+- **Default:** Ollama reachable on this machine or your LAN, with at least one chat model:
 
 ```bash
 ollama serve
 ollama pull gemma4:26b
 ```
+
+- **Optional:** an OpenAI-compatible server with a `/v1/chat/completions` endpoint. See [Optional: use an OpenAI-compatible API](#1a-optional-use-an-openai-compatible-api).
 
 Reasoning models such as Gemma 4 and Qwen 3.8 need `think: false`; otherwise they can spend the whole response on hidden reasoning. OWA sends this by default.
 
@@ -69,13 +71,25 @@ This is the end-to-end guide to using OWA. The [Reference](#reference) sections 
 
 ### 1. Before you start
 
-1. Start Ollama and confirm the host and model under **Settings → Ollama Writing Assistant**.
+1. Choose a **Provider** (Ollama by default), then confirm the server URL and model under **Settings → Ollama Writing Assistant**.
 2. Set **Model** to the model you want to use. OWA uses the same model for grammar and continuity.
 3. Leave **Temperature** at `0` unless you deliberately want variation.
 4. Enable continuity features if you want the Story Bible and conflict checking.
 5. Open the OWA panel with the **book-open** ribbon icon or the **Open panel** command. The panel normally opens automatically after a scan or when pending facts or conflicts exist.
 
 The status bar shows the active note's suggestion count and pending Story Bible facts; conflicts appear there when no suggestions or pending facts are shown. Click the status-bar text to open the OWA panel. When the active note has suggestions, two chevron buttons also appear next to the count; they move to the previous or next suggestion.
+
+### 1a. Optional: use an OpenAI-compatible API
+
+Ollama remains the default and primary provider. If you prefer another OpenAI-compatible server, OWA can use its standard `/v1/chat/completions` endpoint. Examples include LM Studio, llama.cpp server, vLLM, LocalAI and OpenRouter.
+
+1. Open **Settings → Ollama Writing Assistant → Provider** and choose **OpenAI-compatible**.
+2. Set **API base URL** to the server's base URL, for example `http://localhost:1234/v1` or `https://openrouter.ai/api/v1`. If you enter only `http://localhost:1234`, OWA appends `/v1`; if your server uses a custom path, include it yourself.
+3. Set **Model** to the exact model ID the server expects. **List models** and **Test** work when the server implements `GET /models`; if it does not, type the model name manually.
+4. Add an **API key** if required. It is sent as a `Bearer` token and stored in the plugin's data file.
+5. Public endpoints ask for consent once per operation. `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local and do not prompt.
+
+**YMMV.** “OpenAI-compatible” is a loose family rather than a strict standard. Structured JSON output is the main risk: OWA tries a JSON schema first, falls back to `json_object`, then falls back to plain prompted JSON, and tolerates code fences in the response. Some servers ignore JSON modes, return malformed JSON, require a different auth scheme or do not implement model listing. Model IDs, context limits, output-token limits and reasoning/thinking controls also vary. If a server returns invalid JSON or empty responses, use native Ollama or a server with reliable structured-output support. Ollama remains the recommended setup.
 
 ### 2. Check grammar and style
 
@@ -254,13 +268,15 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - Before writing, OWA checks that the Story Bible hash still matches the revision the proposals were prepared against. If you edited the file during review, it asks you to rescan instead of overwriting your changes.
 - Manual Story Bible edits are not backed up by OWA; use Obsidian's file recovery. OWA creates a backup only when it writes the file itself.
 - The seed note is never modified.
-- Local models keep text on your network. If the configured model is remote (the Ollama model entry has a `remote_host`, or the model name contains `cloud`), OWA shows a consent dialog once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing.
+- Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing.
 - The continuity cache lives in `.obsidian/plugins/ollama-grammar/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
 
 ### Settings
 
-- **Ollama host** and **Model** — one model for grammar and continuity. **List models** and **Test** are provided.
-- **Disable model thinking** — recommended for reasoning models.
+- **Provider** — Ollama (default) or OpenAI-compatible.
+- **Server URL** — Ollama host or OpenAI-compatible API base URL, usually ending in `/v1`. **Model** selects the one model used for grammar and continuity. **List models** and **Test** are provided.
+- **API key** — optional. Shown only for OpenAI-compatible providers, sent as a `Bearer` token and stored in the plugin's data file.
+- **Disable model thinking** — Ollama only; recommended for reasoning models.
 - **Temperature** — 0 by default.
 - **Check while typing**, **Automatic check scope**, **Pause before checking** — grammar behaviour.
 - **Maximum characters per request** — chunk size for grammar and continuity.
@@ -280,8 +296,9 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - The seed extraction is broad, but it is one model pass. If a canon detail is important, check that it appears in the Review tab before accepting; you can also add bullets to the Story Bible manually.
 - Scanning a full book is slow on a 26B model. The current vault has roughly 360,000 characters of chapters, which is dozens of requests and can take tens of minutes. Use **Extract current note** for a quick check, or a smaller model for scanning.
 - Automatic grammar checking is debounced and does not start a second request while one is already running for that editor. Large models may be too slow for comfortable live checking.
-- Cloud models proxied through Ollama may send text outside your network. OWA asks once per operation, but the provider's retention policy is outside its control.
-- The plugin is desktop-only in the manifest because it targets a server on the local network.
+- Remote models — cloud models proxied through Ollama or public OpenAI-compatible endpoints — may send text outside your network. OWA asks once per operation, but the provider's retention policy is outside its control.
+- OpenAI-compatible support is best-effort. Servers differ in JSON-schema support, model discovery, auth and token limits; see [Optional: use an OpenAI-compatible API](#1a-optional-use-an-openai-compatible-api).
+- The plugin is desktop-only in the manifest because it talks to an external model server.
 
 ### Project layout
 
@@ -290,7 +307,7 @@ manifest.json              plugin metadata (ID stays ollama-grammar)
 src/main.ts                lifecycle, commands, grammar orchestration, status bar
 src/editor.ts              CodeMirror decorations, hover card, accept/dismiss
 src/prompt.ts              grammar prompt, JSON schema, masking, chunking
-src/ollama.ts               Ollama HTTP client and remote-model detection
+src/llm.ts                 Ollama and OpenAI-compatible HTTP clients, remote detection
 src/settings.ts            settings model and settings tab
 src/continuity/types.ts    Story Bible, proposal, conflict and work types
 src/continuity/util.ts     hashing, normalization, quote lookup, attribute keys

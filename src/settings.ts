@@ -1,12 +1,14 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type OwaPlugin from "./main";
-import { OllamaClient } from "./ollama";
+import { LlmClient, type LlmProvider } from "./llm";
 
 export type AutoCheckScope = "paragraph" | "note";
 
 export interface OwaSettings {
+  provider: LlmProvider;
   host: string;
   model: string;
+  apiKey: string;
   temperature: number;
   disableThinking: boolean;
   autoCheck: boolean;
@@ -25,8 +27,10 @@ export interface OwaSettings {
 }
 
 export const DEFAULT_SETTINGS: OwaSettings = {
+  provider: "ollama",
   host: "http://mimir.local:11434",
   model: "gemma4:26b",
+  apiKey: "",
   temperature: 0,
   disableThinking: true,
   autoCheck: true,
@@ -52,25 +56,51 @@ export class OwaSettingTab extends PluginSettingTab {
     super(app, plugin);
   }
 
-  private makeClient(): OllamaClient {
-    const { host, model, temperature, disableThinking } = this.plugin.settings;
-    return new OllamaClient(host, model, { temperature, disableThinking });
+  private makeClient(): LlmClient {
+    const { provider, host, model, apiKey, temperature, disableThinking } = this.plugin.settings;
+    return new LlmClient(host, model, {
+      provider,
+      apiKey,
+      temperature,
+      disableThinking,
+    });
   }
 
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    const isOpenAi = this.plugin.settings.provider === "openai";
+
     containerEl.createEl("h2", { text: "Ollama Writing Assistant (OWA)" });
     containerEl.createEl("p", {
-      text: "Inline grammar and style checking, plus a vault-wide Story Bible and continuity review, all powered by your Ollama server.",
+      text: "Inline grammar and style checking, plus a vault-wide Story Bible and continuity review, powered by Ollama or another OpenAI-compatible API.",
     });
 
     new Setting(containerEl)
-      .setName("Ollama host")
-      .setDesc("The address of your Ollama server. This can be a machine on your LAN, for example http://mimir.local:11434.")
+      .setName("Provider")
+      .setDesc("Ollama is the default and recommended provider. OpenAI-compatible uses the standard /v1/chat/completions API.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("ollama", "Ollama (default)")
+          .addOption("openai", "OpenAI-compatible")
+          .setValue(this.plugin.settings.provider)
+          .onChange(async (value) => {
+            this.plugin.settings.provider = value as LlmProvider;
+            await this.plugin.saveSettings();
+            this.display();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName(isOpenAi ? "API base URL" : "Ollama host")
+      .setDesc(
+        isOpenAi
+          ? "The base URL of your OpenAI-compatible server, for example http://localhost:1234/v1. Include /v1 if your server uses a custom path."
+          : "The address of your Ollama server. This can be a machine on your LAN, for example http://mimir.local:11434.",
+      )
       .addText((text) =>
         text
-          .setPlaceholder("http://localhost:11434")
+          .setPlaceholder(isOpenAi ? "http://localhost:1234/v1" : "http://localhost:11434")
           .setValue(this.plugin.settings.host)
           .onChange(async (value) => {
             this.plugin.settings.host = value.trim() || DEFAULT_SETTINGS.host;
@@ -78,12 +108,33 @@ export class OwaSettingTab extends PluginSettingTab {
           }),
       );
 
+    if (isOpenAi) {
+      new Setting(containerEl)
+        .setName("API key")
+        .setDesc("Optional. Sent as a Bearer token. Stored in this plugin's data file.")
+        .addText((text) => {
+          text.inputEl.type = "password";
+          text.inputEl.autocomplete = "off";
+          text
+            .setPlaceholder("Optional API key")
+            .setValue(this.plugin.settings.apiKey)
+            .onChange(async (value) => {
+              this.plugin.settings.apiKey = value.trim();
+              await this.plugin.saveSettings();
+            });
+        });
+    }
+
     const modelSetting = new Setting(containerEl)
       .setName("Model")
-      .setDesc("One model is used for grammar, Story Bible extraction and continuity adjudication. For example gemma4:26b, qwen3.8:27b or safe-llama:latest.")
+      .setDesc(
+        isOpenAi
+          ? "One model is used for grammar, Story Bible extraction and continuity adjudication. Use the exact model ID your server expects, for example gpt-4o-mini or llama-3.1-8b-instruct."
+          : "One model is used for grammar, Story Bible extraction and continuity adjudication. For example gemma4:26b, qwen3.8:27b or safe-llama:latest.",
+      )
       .addText((text) =>
         text
-          .setPlaceholder("gemma4:26b")
+          .setPlaceholder(isOpenAi ? "gpt-4o-mini" : "gemma4:26b")
           .setValue(this.plugin.settings.model)
           .onChange(async (value) => {
             this.plugin.settings.model = value.trim();
@@ -95,12 +146,15 @@ export class OwaSettingTab extends PluginSettingTab {
       button.setButtonText("List models").onClick(async () => {
         button.setDisabled(true);
         button.setButtonText("Loading…");
+        const serverName = isOpenAi ? "OpenAI-compatible server" : "Ollama";
         try {
           const models = await this.makeClient().listModels();
           if (models.length === 0) {
-            new Notice("Ollama is running but has no models installed. Install a model on the Ollama server first.");
+            new Notice(
+              `${serverName} returned no models. Enter the model name manually if your server does not support model listing.`,
+            );
           } else {
-            new Notice(`Installed models: ${models.join(", ")}`, 12000);
+            new Notice(`Models: ${models.join(", ")}`, 12000);
           }
         } catch (error) {
           new Notice(String(error instanceof Error ? error.message : error), 10000);
@@ -120,7 +174,7 @@ export class OwaSettingTab extends PluginSettingTab {
           const found = models.includes(this.plugin.settings.model);
           new Notice(
             found
-              ? `Connected. ${this.plugin.settings.model} is installed.`
+              ? `Connected. ${this.plugin.settings.model} is available.`
               : `Connected, but "${this.plugin.settings.model}" was not found. Available: ${models.join(", ") || "(none)"}`,
             10000,
           );
@@ -218,17 +272,19 @@ export class OwaSettingTab extends PluginSettingTab {
 
     containerEl.createEl("h3", { text: "Model behaviour" });
 
-    new Setting(containerEl)
-      .setName("Disable model thinking")
-      .setDesc(
-        "Send think:false to Ollama. Recommended for reasoning models such as gemma4 and qwen3.8, which otherwise may spend the whole response on hidden reasoning and return no output.",
-      )
-      .addToggle((toggle) =>
-        toggle.setValue(this.plugin.settings.disableThinking).onChange(async (value) => {
-          this.plugin.settings.disableThinking = value;
-          await this.plugin.saveSettings();
-        }),
-      );
+    if (!isOpenAi) {
+      new Setting(containerEl)
+        .setName("Disable model thinking")
+        .setDesc(
+          "Send think:false to Ollama. Recommended for reasoning models such as gemma4 and qwen3.8, which otherwise may spend the whole response on hidden reasoning and return no output.",
+        )
+        .addToggle((toggle) =>
+          toggle.setValue(this.plugin.settings.disableThinking).onChange(async (value) => {
+            this.plugin.settings.disableThinking = value;
+            await this.plugin.saveSettings();
+          }),
+        );
+    }
 
     new Setting(containerEl)
       .setName("Temperature")

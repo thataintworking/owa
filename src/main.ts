@@ -7,7 +7,7 @@ import {
   setIssuesEffect,
   suppressAutoCheck,
 } from "./editor";
-import { OllamaClient } from "./ollama";
+import { LlmClient } from "./llm";
 import {
   RESPONSE_SCHEMA,
   buildMessages,
@@ -659,7 +659,9 @@ export default class OwaPlugin extends Plugin {
       0,
     );
 
-    const client = new OllamaClient(this.settings.host, this.settings.model, {
+    const client = new LlmClient(this.settings.host, this.settings.model, {
+      provider: this.settings.provider,
+      apiKey: this.settings.apiKey,
       temperature: this.settings.temperature,
       numCtx: Math.max(4096, Math.ceil(longestChunk / 3) + 1024),
       disableThinking: this.settings.disableThinking,

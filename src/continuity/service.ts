@@ -1,7 +1,7 @@
 import { normalizePath, TFile, type App } from "obsidian";
 import { extractJson, maskIgnoredRegions, splitIntoChunks } from "../prompt";
 import type { OwaSettings } from "../settings";
-import { OllamaClient } from "../ollama";
+import { LlmClient } from "../llm";
 import {
   factFromRaw,
   getBibleSection,
@@ -204,16 +204,18 @@ export class ContinuityService {
     this.options.notify(message, duration);
   }
 
-  private makeClient(textLength: number): OllamaClient {
+  private makeClient(textLength: number): LlmClient {
     const settings = this.settings;
-    return new OllamaClient(settings.host, settings.model, {
+    return new LlmClient(settings.host, settings.model, {
+      provider: settings.provider,
+      apiKey: settings.apiKey,
       temperature: settings.temperature,
       disableThinking: settings.disableThinking,
       numCtx: Math.max(4096, Math.ceil(textLength / 3) + 1536),
     });
   }
 
-  private async confirmCloud(action: string, detail: string, client: OllamaClient): Promise<boolean> {
+  private async confirmCloud(action: string, detail: string, client: LlmClient): Promise<boolean> {
     if (!(await client.isRemoteModel())) return true;
     return this.options.confirmCloud(action, detail);
   }
