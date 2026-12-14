@@ -1,7 +1,7 @@
 import { Annotation, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, hoverTooltip, type DecorationSet } from "@codemirror/view";
-import { Notice } from "obsidian";
-import type { GrammarIssue } from "./types";
+import { Menu, Notice } from "obsidian";
+import type { GrammarIgnoreScope, GrammarIssue } from "./types";
 
 export const setIssuesEffect = StateEffect.define<GrammarIssue[]>();
 export const removeIssueEffect = StateEffect.define<string>();
@@ -32,6 +32,8 @@ const issueField = StateField.define<GrammarIssue[]>({
         const from = tr.changes.mapPos(issue.from, 1);
         const to = tr.changes.mapPos(issue.to, -1);
         if (to <= from) return [];
+        // Drop stale suggestions as soon as their original text changes.
+        if (tr.state.doc.sliceString(from, to) !== issue.original) return [];
         return [{ ...issue, from, to }];
       });
     }
@@ -67,9 +69,14 @@ function applyIssue(view: EditorView, issue: GrammarIssue, onChange?: () => void
   onChange?.();
 }
 
-function buildTooltip(view: EditorView, issue: GrammarIssue, onChange?: () => void): HTMLElement {
+function buildTooltip(
+  view: EditorView,
+  issue: GrammarIssue,
+  onChange?: () => void,
+  onIgnore?: (issue: GrammarIssue, scope: GrammarIgnoreScope) => void,
+): HTMLElement {
   const root = document.createElement("div");
-  root.className = "ollama-grammar-tooltip";
+  root.className = "owa-tooltip";
 
   const header = document.createElement("div");
   header.className = "og-tooltip-header";
@@ -114,15 +121,32 @@ function buildTooltip(view: EditorView, issue: GrammarIssue, onChange?: () => vo
   });
   actions.appendChild(accept);
 
-  const dismiss = document.createElement("button");
-  dismiss.type = "button";
-  dismiss.textContent = "Dismiss";
-  dismiss.addEventListener("click", (event) => {
+  const ignore = document.createElement("button");
+  ignore.type = "button";
+  ignore.className = "og-ignore-button";
+  ignore.textContent = "Ignore";
+  ignore.title = "Ignore this suggestion";
+  ignore.setAttribute("aria-haspopup", "menu");
+  ignore.addEventListener("click", (event) => {
     event.preventDefault();
-    view.dispatch({ effects: removeIssueEffect.of(issue.id) });
-    onChange?.();
+    event.stopPropagation();
+
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle("This occurrence")
+        .setIcon("map-pin")
+        .onClick(() => onIgnore?.(issue, "occurrence")),
+    );
+    menu.addItem((item) =>
+      item
+        .setTitle("Everywhere")
+        .setIcon("globe")
+        .onClick(() => onIgnore?.(issue, "everywhere")),
+    );
+    menu.showAtMouseEvent(event);
   });
-  actions.appendChild(dismiss);
+  actions.appendChild(ignore);
 
   root.appendChild(actions);
   return root;
@@ -144,8 +168,12 @@ function buildDecorations(issues: GrammarIssue[]): DecorationSet {
 }
 
 export interface GrammarExtensionOptions {
-  onDocumentChanged?: (view: EditorView) => void;
+  onDocumentChanged?: (
+    view: EditorView,
+    ranges: Array<{ from: number; to: number }>,
+  ) => void;
   onIssuesChanged?: (view: EditorView) => void;
+  onIgnore?: (view: EditorView, issue: GrammarIssue, scope: GrammarIgnoreScope) => void;
 }
 
 export function grammarExtension(options: GrammarExtensionOptions = {}): Extension {
@@ -165,7 +193,21 @@ export function grammarExtension(options: GrammarExtensionOptions = {}): Extensi
         pos: issue.from,
         end: issue.to,
         above: true,
-        create: () => ({ dom: buildTooltip(view, issue, () => options.onIssuesChanged?.(view)) }),
+        create: () => ({
+          dom: buildTooltip(
+            view,
+            issue,
+            () => options.onIssuesChanged?.(view),
+            (target, scope) => {
+              if (options.onIgnore) {
+                options.onIgnore(view, target, scope);
+              } else {
+                view.dispatch({ effects: removeIssueEffect.of(target.id) });
+                options.onIssuesChanged?.(view);
+              }
+            },
+          ),
+        }),
       };
     },
     { hideOnChange: true, hoverTime: 250 },
@@ -173,8 +215,15 @@ export function grammarExtension(options: GrammarExtensionOptions = {}): Extensi
 
   const listeners = EditorView.updateListener.of((update) => {
     if (!update.docChanged) return;
-    if (update.transactions.some((tr) => tr.annotation(suppressAutoCheck))) return;
-    options.onDocumentChanged?.(update.view);
+    const suppressed = update.transactions.some((tr) => tr.annotation(suppressAutoCheck));
+    if (!suppressed) options.onIssuesChanged?.(update.view);
+    if (suppressed) return;
+
+    const ranges: Array<{ from: number; to: number }> = [];
+    update.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+      ranges.push({ from: fromB, to: toB });
+    });
+    options.onDocumentChanged?.(update.view, ranges);
   });
 
   return [issueField, decorations, tooltips, listeners];

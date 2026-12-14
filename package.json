@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-ollama-grammar",
+  "name": "obsidian-ollama-writing-assistant",
   "version": "0.2.0",
   "description": "Grammar, style and vault-wide continuity review in Obsidian, powered by Ollama or an OpenAI-compatible API.",
   "main": "main.js",

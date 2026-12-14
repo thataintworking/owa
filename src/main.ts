@@ -1,13 +1,23 @@
-import { MarkdownView, Notice, Plugin, setIcon } from "obsidian";
+import { MarkdownView, Notice, Plugin, setIcon, type Editor, type WorkspaceLeaf } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import {
   clearIssuesEffect,
   getIssues,
   grammarExtension,
+  removeIssueEffect,
   setIssuesEffect,
   suppressAutoCheck,
 } from "./editor";
 import { LlmClient } from "./llm";
+import {
+  GRAMMAR_CONTEXT_SIMILARITY,
+  createGrammarRuleId,
+  filterIgnoredGrammarIssues,
+  grammarAnchor,
+  grammarContextSimilarity,
+  ignoredGrammarRuleKey,
+} from "./grammar-ignore";
+import { mergeGrammarIssues } from "./grammar-merge";
 import {
   RESPONSE_SCHEMA,
   buildMessages,
@@ -21,15 +31,23 @@ import {
   OwaSettingTab,
   type OwaSettings,
 } from "./settings";
-import type { GrammarIssue } from "./types";
+import type {
+  GrammarIgnoreScope,
+  GrammarIssue,
+  GrammarSnapshot,
+  IgnoredGrammarRule,
+  OwaPanelTab,
+} from "./types";
 import { confirmCloudConsent } from "./continuity/consent";
+import { AddSelectionToStoryBibleModal } from "./continuity/add-selection-modal";
 import { ContinuityService } from "./continuity/service";
+import type { SelectionCapture } from "./continuity/types";
 import { OWA_VIEW_TYPE, OwaView } from "./continuity/view";
 
 interface CheckOptions {
   mask: boolean;
   silent: boolean;
-  source: "auto" | "manual";
+  source: "auto" | "open" | "manual";
   /** Split long selections or notes into several smaller requests. */
   chunk: boolean;
 }
@@ -64,6 +82,20 @@ function blockRange(view: EditorView, pos: number): { from: number; to: number }
   return to > from ? { from, to } : null;
 }
 
+/** Expand a changed range to the paragraph blocks it touches. */
+function blockRangeForChange(
+  view: EditorView,
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  const doc = view.state.doc;
+  const start = blockRange(view, Math.min(from, doc.length));
+  const end = blockRange(view, Math.min(Math.max(to, from), doc.length));
+  const blockFrom = start?.from ?? from;
+  const blockTo = Math.max(start?.to ?? to, end?.to ?? to);
+  return blockTo > blockFrom ? { from: blockFrom, to: blockTo } : null;
+}
+
 function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -82,13 +114,19 @@ export default class OwaPlugin extends Plugin {
   private statusText: HTMLElement | null = null;
   private statusNav: HTMLElement | null = null;
   private autoCheckTimer: number | null = null;
+  private openCheckTimer: number | null = null;
   private inFlight = 0;
   private lastIssueCount = 0;
   private lastErrorAt = 0;
   private progress: string | null = null;
   private requestEpoch = new WeakMap<EditorView, number>();
   private checkCounts = new WeakMap<EditorView, number>();
+  private pendingAutoCheckRanges = new WeakMap<EditorView, { from: number; to: number }>();
   private lastActiveCMView: EditorView | null = null;
+  private lastOpenCheck: { path: string; at: number } | null = null;
+  private layoutReady = false;
+  private lastPanelTab: OwaPanelTab = "review";
+  private grammarIssueListeners = new Set<() => void>();
   private grammarListeners = new Set<() => void>();
 
   async onload(): Promise<void> {
@@ -96,7 +134,7 @@ export default class OwaPlugin extends Plugin {
 
     this.addSettingTab(new OwaSettingTab(this.app, this));
 
-    const pluginDir = this.manifest.dir ?? ".obsidian/plugins/ollama-grammar";
+    const pluginDir = this.manifest.dir ?? ".obsidian/plugins/ollama-writing-assistant";
     this.service = new ContinuityService({
       app: this.app,
       pluginDir,
@@ -134,6 +172,15 @@ export default class OwaPlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
+        let grammarRulesChanged = false;
+        for (const rule of this.settings.ignoredGrammarRules) {
+          if (rule.scope === "occurrence" && rule.notePath === oldPath) {
+            rule.notePath = file.path;
+            grammarRulesChanged = true;
+          }
+        }
+        if (grammarRulesChanged) void this.saveSettings();
+
         if (
           file.path === this.service.getStoryBiblePath() ||
           oldPath === this.service.getStoryBiblePath()
@@ -146,24 +193,38 @@ export default class OwaPlugin extends Plugin {
     this.registerView(OWA_VIEW_TYPE, (leaf) => new OwaView(leaf, this));
 
     this.registerEvent(
-      this.app.workspace.on("active-leaf-change", () => {
+      this.app.workspace.on("active-leaf-change", (leaf) => {
         this.syncIssueCount();
         this.refreshStatusBar();
+        this.emitGrammarIssuesChange();
+        if (leaf?.view instanceof MarkdownView) this.scheduleOpenCheck();
+      }),
+    );
+
+    this.registerEvent(
+      this.app.workspace.on("file-open", () => {
+        if (this.app.workspace.getActiveViewOfType(MarkdownView)) {
+          this.scheduleOpenCheck();
+        }
       }),
     );
 
     this.registerEditorExtension(
       grammarExtension({
-        onDocumentChanged: (view) => this.scheduleAutoCheck(view),
+        onDocumentChanged: (view, ranges) => this.scheduleAutoCheck(view, ranges),
         onIssuesChanged: (view) => {
           this.lastIssueCount = getIssues(view.state).length;
+          this.emitGrammarIssuesChange();
           this.refreshStatusBar();
+        },
+        onIgnore: (view, issue, scope) => {
+          void this.ignoreGrammarSuggestion(view, issue, scope);
         },
       }),
     );
 
     this.registerEvent(
-      this.app.workspace.on("editor-menu", (menu) => {
+      this.app.workspace.on("editor-menu", (menu, editor) => {
         if (!this.getActiveCMView()) return;
         menu.addItem((item) =>
           item
@@ -183,6 +244,20 @@ export default class OwaPlugin extends Plugin {
             .setIcon("arrow-up")
             .onClick(() => this.goToSuggestion("previous")),
         );
+
+        if (
+          this.settings.continuityEnabled &&
+          this.app.workspace.getActiveFile()?.path !== this.service.getStoryBiblePath() &&
+          editor.getSelection().trim()
+        ) {
+          menu.addItem((item) =>
+            item
+              .setTitle("OWA: add selection to Story Bible…")
+              .setIcon("book-plus")
+              .onClick(() => void this.addSelectionToStoryBible(editor)),
+          );
+        }
+
         menu.addItem((item) =>
           item
             .setTitle("OWA: extract facts from this note")
@@ -280,6 +355,9 @@ export default class OwaPlugin extends Plugin {
     });
 
     this.app.workspace.onLayoutReady(() => {
+      this.layoutReady = true;
+      this.scheduleOpenCheck();
+
       // The file index can be incomplete while onload runs. Re-read the Story
       // Bible once the workspace is ready so a restored cache cannot leave the
       // continuity panel showing stale (or zero) canon facts.
@@ -301,10 +379,17 @@ export default class OwaPlugin extends Plugin {
       window.clearTimeout(this.autoCheckTimer);
       this.autoCheckTimer = null;
     }
+    if (this.openCheckTimer !== null) {
+      window.clearTimeout(this.openCheckTimer);
+      this.openCheckTimer = null;
+    }
   }
 
   async loadSettings(): Promise<void> {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings.ignoredGrammarRules = Array.isArray(this.settings.ignoredGrammarRules)
+      ? [...this.settings.ignoredGrammarRules]
+      : [];
   }
 
   async saveSettings(): Promise<void> {
@@ -331,6 +416,58 @@ export default class OwaPlugin extends Plugin {
         console.error("OWA grammar listener error", error);
       }
     }
+  }
+
+  onGrammarIssuesChange(listener: () => void): () => void {
+    this.grammarIssueListeners.add(listener);
+    return () => {
+      this.grammarIssueListeners.delete(listener);
+    };
+  }
+
+  private emitGrammarIssuesChange(): void {
+    for (const listener of this.grammarIssueListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("OWA grammar issue listener error", error);
+      }
+    }
+  }
+
+  getLastPanelTab(): OwaPanelTab {
+    return this.lastPanelTab;
+  }
+
+  setLastPanelTab(tab: OwaPanelTab): void {
+    this.lastPanelTab = tab;
+  }
+
+  getGrammarSnapshot(): GrammarSnapshot | null {
+    const view = this.getCheckCMView();
+    if (!view) return null;
+    return {
+      path: this.getFilePathForView(view),
+      issues: [...getIssues(view.state)].sort((left, right) => left.from - right.from),
+    };
+  }
+
+  focusGrammarIssue(id: string): boolean {
+    const view = this.getCheckCMView();
+    if (!view) return false;
+
+    const issue = getIssues(view.state).find((item) => item.id === id);
+    if (!issue) return false;
+
+    const leaf = this.getLeafForView(view);
+    if (leaf) this.app.workspace.revealLeaf(leaf);
+
+    view.dispatch({
+      selection: { anchor: issue.to },
+      effects: EditorView.scrollIntoView(issue.from, { y: "center" }),
+    });
+    view.focus();
+    return true;
   }
 
   private setupStatusBar(): void {
@@ -483,14 +620,60 @@ export default class OwaPlugin extends Plugin {
     );
   }
 
-  private scheduleAutoCheck(view: EditorView): void {
+  private scheduleAutoCheck(
+    view: EditorView,
+    ranges: Array<{ from: number; to: number }> = [],
+  ): void {
     if (!this.settings.autoCheck) return;
+
+    if (ranges.length > 0) {
+      const existing = this.pendingAutoCheckRanges.get(view);
+      let from = existing?.from ?? ranges[0].from;
+      let to = existing?.to ?? ranges[0].to;
+      for (const range of ranges) {
+        from = Math.min(from, range.from);
+        to = Math.max(to, range.to);
+      }
+      this.pendingAutoCheckRanges.set(view, { from, to });
+    }
 
     if (this.autoCheckTimer !== null) window.clearTimeout(this.autoCheckTimer);
     this.autoCheckTimer = window.setTimeout(() => {
       this.autoCheckTimer = null;
       void this.runAutoCheck(view);
     }, this.settings.debounceMs);
+  }
+
+  private scheduleOpenCheck(): void {
+    if (!this.settings.checkOnOpen || !this.layoutReady) return;
+
+    if (this.openCheckTimer !== null) window.clearTimeout(this.openCheckTimer);
+    this.openCheckTimer = window.setTimeout(() => {
+      this.openCheckTimer = null;
+      void this.runOpenCheck();
+    }, 400);
+  }
+
+  private async runOpenCheck(): Promise<void> {
+    if (!this.settings.checkOnOpen || !this.layoutReady) return;
+
+    const view = this.getCheckCMView();
+    if (!view) return;
+
+    const path = this.getFilePathForView(view);
+    if (!path) return;
+
+    const now = Date.now();
+    if (this.lastOpenCheck?.path === path && now - this.lastOpenCheck.at < 1500) return;
+    if ((this.checkCounts.get(view) ?? 0) > 0) return;
+
+    this.lastOpenCheck = { path, at: now };
+    await this.runCheck(view, 0, view.state.doc.length, {
+      mask: true,
+      silent: true,
+      source: "open",
+      chunk: true,
+    });
   }
 
   private getActiveCMView(): EditorView | null {
@@ -517,7 +700,153 @@ export default class OwaPlugin extends Plugin {
     return null;
   }
 
+  private getFilePathForView(view: EditorView): string {
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (!(leaf.view instanceof MarkdownView)) continue;
+      if (getCMView(leaf.view) === view) return leaf.view.file?.path ?? "";
+    }
+    return this.app.workspace.getActiveFile()?.path ?? "";
+  }
+
+  private getLeafForView(view: EditorView): WorkspaceLeaf | null {
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (!(leaf.view instanceof MarkdownView)) continue;
+      if (getCMView(leaf.view) === view) return leaf;
+    }
+    return null;
+  }
+
+  private async ignoreGrammarSuggestion(
+    view: EditorView,
+    issue: GrammarIssue,
+    scope: GrammarIgnoreScope,
+  ): Promise<void> {
+    const doc = view.state.doc;
+    if (doc.sliceString(issue.from, issue.to) !== issue.original) {
+      view.dispatch({ effects: removeIssueEffect.of(issue.id) });
+      this.emitGrammarIssuesChange();
+      this.refreshStatusBar();
+      new Notice("Suggestion is out of date and was removed.");
+      return;
+    }
+
+    const notePath = this.getFilePathForView(view);
+    if (scope === "occurrence" && !notePath) {
+      new Notice("OWA: could not determine this note's path, so the occurrence rule was not saved.");
+      return;
+    }
+
+    const text = doc.toString();
+    const key = ignoredGrammarRuleKey(issue);
+    const rules = this.settings.ignoredGrammarRules;
+    let changed = false;
+
+    if (scope === "everywhere") {
+      if (
+        !rules.some(
+          (rule) => rule.scope === "everywhere" && ignoredGrammarRuleKey(rule) === key,
+        )
+      ) {
+        rules.push({
+          id: createGrammarRuleId(),
+          scope,
+          original: issue.original,
+          suggestion: issue.suggestion,
+          type: issue.type,
+          createdAt: Date.now(),
+        });
+        changed = true;
+      }
+    } else {
+      const anchor = grammarAnchor(text, issue.from, issue.to);
+      const existing = rules.find(
+        (rule) =>
+          rule.scope === "occurrence" &&
+          rule.notePath === notePath &&
+          ignoredGrammarRuleKey(rule) === key &&
+          grammarContextSimilarity(rule.context ?? "", anchor.context) >=
+            GRAMMAR_CONTEXT_SIMILARITY,
+      );
+
+      if (existing) {
+        if (existing.context !== anchor.context) {
+          existing.context = anchor.context;
+          changed = true;
+        }
+        if (existing.excerpt !== anchor.excerpt) {
+          existing.excerpt = anchor.excerpt;
+          changed = true;
+        }
+        if (existing.anchorFrom !== issue.from) {
+          existing.anchorFrom = issue.from;
+          changed = true;
+        }
+        if (existing.anchorTo !== issue.to) {
+          existing.anchorTo = issue.to;
+          changed = true;
+        }
+      } else {
+        rules.push({
+          id: createGrammarRuleId(),
+          scope,
+          original: issue.original,
+          suggestion: issue.suggestion,
+          type: issue.type,
+          notePath,
+          anchorFrom: issue.from,
+          anchorTo: issue.to,
+          context: anchor.context,
+          excerpt: anchor.excerpt,
+          createdAt: Date.now(),
+        });
+        changed = true;
+      }
+    }
+
+    if (changed) await this.saveSettings();
+    await this.filterIgnoredGrammarInOpenEditors();
+
+    const suggestion = issue.suggestion.trim() ? issue.suggestion : "(delete)";
+    new Notice(
+      `OWA: ignoring “${shortened(issue.original)}” → “${shortened(suggestion)}” ${
+        scope === "everywhere" ? "everywhere" : "in this occurrence"
+      }.`,
+    );
+  }
+
+  private async filterIgnoredGrammarInOpenEditors(): Promise<void> {
+    let updated = false;
+
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (!(leaf.view instanceof MarkdownView)) continue;
+      const view = getCMView(leaf.view);
+      if (!view) continue;
+
+      const issues = getIssues(view.state);
+      if (issues.length === 0) continue;
+
+      const result = filterIgnoredGrammarIssues(
+        issues,
+        this.settings.ignoredGrammarRules,
+        leaf.view.file?.path ?? "",
+        view.state.doc.toString(),
+      );
+      if (result.visible.length !== issues.length) {
+        view.dispatch({ effects: setIssuesEffect.of(result.visible) });
+      }
+      if (result.updated) updated = true;
+    }
+
+    if (updated) await this.saveSettings();
+    this.emitGrammarIssuesChange();
+    this.refreshStatusBar();
+  }
+
   private async runAutoCheck(view: EditorView): Promise<void> {
+    if (!this.settings.autoCheck) {
+      this.pendingAutoCheckRanges.delete(view);
+      return;
+    }
     if (!view.dom.isConnected) return;
     if (this.getActiveCMView() !== view) return;
 
@@ -530,12 +859,25 @@ export default class OwaPlugin extends Plugin {
       range = { from: selection.from, to: selection.to };
       mask = false;
     } else if (this.settings.autoCheckScope === "paragraph") {
-      range = blockRange(view, selection.head);
+      const pending = this.pendingAutoCheckRanges.get(view);
+      range = pending
+        ? blockRangeForChange(view, pending.from, pending.to)
+        : blockRange(view, selection.head);
     } else {
       range = { from: 0, to: state.doc.length };
     }
 
-    if (!range) return;
+    if (!range) {
+      this.pendingAutoCheckRanges.delete(view);
+      return;
+    }
+
+    if ((this.checkCounts.get(view) ?? 0) > 0) {
+      this.scheduleAutoCheck(view);
+      return;
+    }
+
+    this.pendingAutoCheckRanges.delete(view);
     await this.runCheck(view, range.from, range.to, {
       mask,
       silent: true,
@@ -609,6 +951,54 @@ export default class OwaPlugin extends Plugin {
     });
   }
 
+  private addSelectionToStoryBible(editor: Editor): void {
+    const cm = this.getActiveCMView();
+    if (!cm) {
+      new Notice("OWA: could not access the editor.");
+      return;
+    }
+
+    const from = editor.posToOffset(editor.getCursor("from"));
+    const to = editor.posToOffset(editor.getCursor("to"));
+    if (to <= from) {
+      new Notice("OWA: select some text first.");
+      return;
+    }
+
+    const doc = cm.state.doc;
+    const selectedText = editor.getSelection() || doc.sliceString(from, to);
+    if (!selectedText.trim()) {
+      new Notice("OWA: select some text first.");
+      return;
+    }
+
+    const sourcePath = this.app.workspace.getActiveFile()?.path ?? "";
+    if (!sourcePath) {
+      new Notice("OWA: could not determine the current note path.");
+      return;
+    }
+    if (sourcePath === this.service.getStoryBiblePath()) {
+      new Notice("OWA: this is the Story Bible. Edit it directly instead.");
+      return;
+    }
+
+    const contextFrom = doc.lineAt(Math.max(0, from - 1000)).from;
+    const contextTo = doc.lineAt(Math.min(doc.length, to + 1000)).to;
+    const contextText = maskIgnoredRegions(doc.sliceString(contextFrom, contextTo));
+    const capture: SelectionCapture = {
+      selectedText,
+      contextText,
+      contextFrom,
+      contextLine: doc.lineAt(contextFrom).number,
+      sourcePath,
+      from,
+      to,
+      line: doc.lineAt(from).number,
+    };
+
+    new AddSelectionToStoryBibleModal(this.app, this.service, capture).open();
+  }
+
   private async runCheck(
     view: EditorView,
     from: number,
@@ -620,7 +1010,7 @@ export default class OwaPlugin extends Plugin {
 
     const rawText = doc.sliceString(from, to);
     if (rawText.trim().length < this.settings.minChars) {
-      if (options.source === "auto") return;
+      if (options.source !== "manual") return;
       new Notice(`OWA: select at least ${this.settings.minChars} characters to check.`);
       return;
     }
@@ -670,7 +1060,7 @@ export default class OwaPlugin extends Plugin {
     // Do not pile up automatic requests against a slow model. Retry after the
     // normal debounce once the current check for this editor has finished.
     if (options.source === "auto" && (this.checkCounts.get(view) ?? 0) > 0) {
-      this.scheduleAutoCheck(view);
+      this.scheduleAutoCheck(view, [{ from, to }]);
       return;
     }
 
@@ -725,19 +1115,32 @@ export default class OwaPlugin extends Plugin {
         lastTo = issue.to;
       }
 
+      const filtered = filterIgnoredGrammarIssues(
+        deduped,
+        this.settings.ignoredGrammarRules,
+        this.getFilePathForView(view),
+        view.state.doc.toString(),
+      );
+      if (filtered.updated) await this.saveSettings();
+      const visible = filtered.visible;
+      const merged = mergeGrammarIssues(getIssues(view.state), visible, from, to);
+
       view.dispatch({
-        effects: setIssuesEffect.of(deduped),
+        effects: setIssuesEffect.of(merged),
         annotations: suppressAutoCheck.of(true),
       });
 
-      this.lastIssueCount = deduped.length;
+      this.lastIssueCount = merged.length;
+      this.emitGrammarIssuesChange();
       this.refreshStatusBar();
 
       if (!options.silent) {
+        const wholeNote = from === 0 && to === doc.length;
+        const scopeText = wholeNote ? "" : " in the checked text";
         new Notice(
-          deduped.length === 0
-            ? "OWA: no issues found."
-            : `OWA: found ${deduped.length} suggestion${deduped.length === 1 ? "" : "s"}${chunks.length > 1 ? ` across ${chunks.length} chunks` : ""}.`,
+          visible.length === 0
+            ? `OWA: no issues found${scopeText}.`
+            : `OWA: found ${visible.length} suggestion${visible.length === 1 ? "" : "s"}${chunks.length > 1 ? ` across ${chunks.length} chunks` : ""}${scopeText}.`,
         );
       }
     } catch (error) {
@@ -797,6 +1200,7 @@ export default class OwaPlugin extends Plugin {
     view.focus();
 
     this.lastIssueCount = 0;
+    this.emitGrammarIssuesChange();
     this.refreshStatusBar();
     new Notice(`OWA: applied ${changes.length} suggestion${changes.length === 1 ? "" : "s"}.`);
   }
@@ -813,6 +1217,7 @@ export default class OwaPlugin extends Plugin {
       annotations: suppressAutoCheck.of(true),
     });
     this.lastIssueCount = 0;
+    this.emitGrammarIssuesChange();
     this.refreshStatusBar();
   }
 }

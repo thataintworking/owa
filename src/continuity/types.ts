@@ -102,6 +102,33 @@ export interface ConflictVerdict {
   explanation: string;
 }
 
+/** A selected fragment plus the nearby context used to resolve its subject. */
+export interface SelectionCapture {
+  selectedText: string;
+  /** Masked nearby text; offsets still match the source document. */
+  contextText: string;
+  contextFrom: number;
+  contextLine: number;
+  sourcePath: string;
+  from: number;
+  to: number;
+  line: number;
+}
+
+/** Editable fact data produced by selection extraction or the manual fallback. */
+export interface ManualFactDraft {
+  category: string;
+  entity: string;
+  attribute: string;
+  value: string;
+  visibility: Visibility;
+  quote: string;
+  sourcePath: string;
+  from?: number;
+  to?: number;
+  line?: number;
+}
+
 export const EMPTY_CACHE: ContinuityCache = {
   version: 1,
   bibleHash: "",

@@ -1,6 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type OwaPlugin from "./main";
 import { LlmClient, type LlmProvider } from "./llm";
+import type { IgnoredGrammarRule } from "./types";
 
 export type AutoCheckScope = "paragraph" | "note";
 
@@ -12,12 +13,14 @@ export interface OwaSettings {
   temperature: number;
   disableThinking: boolean;
   autoCheck: boolean;
+  checkOnOpen: boolean;
   autoCheckScope: AutoCheckScope;
   debounceMs: number;
   maxChars: number;
   minChars: number;
   extraInstructions: string;
   showStatusBar: boolean;
+  ignoredGrammarRules: IgnoredGrammarRule[];
   continuityEnabled: boolean;
   storyBiblePath: string;
   canonSourcePath: string;
@@ -34,12 +37,14 @@ export const DEFAULT_SETTINGS: OwaSettings = {
   temperature: 0,
   disableThinking: true,
   autoCheck: true,
+  checkOnOpen: false,
   autoCheckScope: "paragraph",
   debounceMs: 2500,
   maxChars: 6000,
   minChars: 20,
   extraInstructions: "",
   showStatusBar: true,
+  ignoredGrammarRules: [],
   continuityEnabled: true,
   storyBiblePath: "Story Bible.md",
   canonSourcePath: "",
@@ -47,6 +52,11 @@ export const DEFAULT_SETTINGS: OwaSettings = {
   conflictConfidence: 0.6,
   autoOpenPanel: true,
 };
+
+function shortenedSettingValue(value: string, max = 70): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
 
 export class OwaSettingTab extends PluginSettingTab {
   constructor(
@@ -201,11 +211,25 @@ export class OwaSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Check when opening notes")
+      .setDesc(
+        "Run a whole-note grammar check when Obsidian starts or when you switch to a Markdown note. Long notes can take a while.",
+      )
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.checkOnOpen).onChange(async (value) => {
+          this.plugin.settings.checkOnOpen = value;
+          await this.plugin.saveSettings();
+        }),
+      );
+
+    new Setting(containerEl)
       .setName("Automatic check scope")
-      .setDesc("Checking only the current paragraph is faster and keeps requests small.")
+      .setDesc(
+        "Checking only the edited paragraph is faster and keeps requests small. Whole note rechecks the entire note after each typing pause.",
+      )
       .addDropdown((dropdown) =>
         dropdown
-          .addOption("paragraph", "Current paragraph")
+          .addOption("paragraph", "Edited paragraph")
           .addOption("note", "Whole note")
           .setValue(this.plugin.settings.autoCheckScope)
           .onChange(async (value) => {
@@ -314,6 +338,52 @@ export class OwaSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           });
       });
+
+    containerEl.createEl("h3", { text: "Ignored grammar suggestions" });
+
+    const ignoredRules = this.plugin.settings.ignoredGrammarRules;
+    if (ignoredRules.length === 0) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description",
+        text: "No ignored grammar suggestions. Use Ignore → This occurrence or Everywhere on a grammar suggestion.",
+      });
+    } else {
+      for (const rule of ignoredRules) {
+        const scope =
+          rule.scope === "everywhere"
+            ? "Everywhere"
+            : `This occurrence${rule.notePath ? ` · ${rule.notePath}` : ""}`;
+        const details = [rule.type, scope];
+        if (rule.excerpt) details.push(`“${shortenedSettingValue(rule.excerpt, 90)}”`);
+
+        new Setting(containerEl)
+          .setName(
+            `${shortenedSettingValue(rule.original)} → ${shortenedSettingValue(rule.suggestion || "(delete)")}`,
+          )
+          .setDesc(details.join(" · "))
+          .addButton((button) =>
+            button.setButtonText("Remove").onClick(async () => {
+              this.plugin.settings.ignoredGrammarRules =
+                this.plugin.settings.ignoredGrammarRules.filter((item) => item !== rule);
+              await this.plugin.saveSettings();
+              this.display();
+              new Notice("OWA: ignored grammar suggestion removed.");
+            }),
+          );
+      }
+    }
+
+    new Setting(containerEl)
+      .setName("Reset ignored grammar suggestions")
+      .setDesc("Remove all saved grammar ignore rules. Run a grammar check to see the suggestions again.")
+      .addButton((button) =>
+        button.setButtonText("Reset").onClick(async () => {
+          this.plugin.settings.ignoredGrammarRules = [];
+          await this.plugin.saveSettings();
+          this.display();
+          new Notice("OWA: ignored grammar suggestions reset.");
+        }),
+      );
 
     containerEl.createEl("h3", { text: "Story Bible and continuity" });
 

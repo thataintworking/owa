@@ -14,15 +14,19 @@ import {
   FACT_SCHEMA,
   VERDICT_SCHEMA,
   buildChapterMessages,
+  buildSelectionMessages,
   buildSeedMessages,
   buildVerdictMessages,
 } from "./prompts";
 import {
+  CATEGORY_ORDER,
   type Conflict,
   type ContinuityCache,
   type Fact,
+  type ManualFactDraft,
   type Proposal,
   type ProposalOrigin,
+  type SelectionCapture,
   type Visibility,
   type WorkState,
 } from "./types";
@@ -737,6 +741,169 @@ export class ContinuityService {
       `OWA: ${inserted} fact${inserted === 1 ? "" : "s"} added to the Story Bible${skipped > 0 ? `; ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped` : ""}.`,
     );
     this.emit();
+  }
+
+  async extractSelectionFacts(capture: SelectionCapture): Promise<ManualFactDraft[] | null> {
+    await this.refreshBibleFacts();
+
+    const knownEntities = [
+      ...new Set(this.cache.bibleFacts.map((fact) => fact.entity).filter(Boolean)),
+    ];
+    const bibleAttributes = [
+      ...new Set(
+        this.cache.bibleFacts
+          .map((fact) => fact.attribute)
+          .filter((attribute) => attribute && attribute !== "general"),
+      ),
+    ];
+
+    const client = this.makeClient(capture.contextText.length + capture.selectedText.length);
+    const detail = `The selected text “${capture.selectedText.slice(0, 120)}” and nearby context will be sent to ${this.settings.model} at ${this.settings.host}.`;
+    if (!(await this.confirmCloud("Add selection to Story Bible", detail, client))) return null;
+
+    const response = await client.chat(
+      buildSelectionMessages(
+        capture.selectedText,
+        capture.contextText,
+        capture.sourcePath,
+        knownEntities,
+        bibleAttributes,
+      ),
+      FACT_SCHEMA,
+    );
+
+    const parsed = extractJson(response) as { facts?: unknown };
+    const rawFacts = Array.isArray(parsed?.facts) ? parsed.facts : [];
+    const facts: Fact[] = [];
+
+    for (const entry of rawFacts) {
+      if (!entry || typeof entry !== "object") continue;
+      const raw = entry as Record<string, unknown>;
+      const entityHint = typeof raw.entity === "string" ? raw.entity : "";
+      const quote = typeof raw.quote === "string" ? raw.quote.trim() : "";
+      const value = typeof raw.value === "string" ? raw.value.trim() : "";
+      let range = quote ? findQuoteForEntity(capture.contextText, quote, entityHint) : null;
+      if (!range && value) range = findQuoteForEntity(capture.contextText, value, entityHint);
+
+      const from = range ? capture.contextFrom + range.from : capture.from;
+      const to = range ? capture.contextFrom + range.to : capture.to;
+      const exactQuote = range
+        ? capture.contextText.slice(range.from, range.to)
+        : capture.selectedText || quote || value;
+      const line = range
+        ? capture.contextLine + lineNumberAt(capture.contextText, range.from) - 1
+        : capture.line;
+      const fact = factFromRaw(raw, {
+        category: categoryOf(raw.category),
+        sourcePath: capture.sourcePath,
+        visibility: "canon",
+        quote: exactQuote,
+        from,
+        to,
+        line,
+      });
+      if (fact) facts.push(fact);
+    }
+
+    return dedupeFacts(facts).map((fact) => {
+      const source = fact.sources[0];
+      return {
+        category: fact.category,
+        entity: fact.entity,
+        attribute: fact.attribute === "general" ? "Note" : fact.attribute,
+        value: fact.value,
+        visibility: fact.visibility,
+        quote: source?.quote || capture.selectedText,
+        sourcePath: capture.sourcePath,
+        from: source?.from,
+        to: source?.to,
+        line: source?.line,
+      };
+    });
+  }
+
+  async addManualFacts(
+    drafts: ManualFactDraft[],
+  ): Promise<{ inserted: number; skipped: number }> {
+    const facts: Fact[] = [];
+
+    for (const draft of drafts) {
+      const entity = draft.entity.trim();
+      const value = draft.value.replace(/\s+/g, " ").trim();
+      if (!entity || !value) continue;
+
+      const category = CATEGORY_ORDER.includes(draft.category) ? draft.category : "Notes";
+      const attribute = draft.attribute.trim() || "Note";
+      const quote = draft.quote.trim() || value;
+      facts.push({
+        id: `fact-${hashString(
+          `${category}|${entity}|${attribute}|${value}|${draft.visibility}|${draft.sourcePath}|${quote}`,
+        )}`,
+        category,
+        entity,
+        attribute,
+        value,
+        visibility: draft.visibility,
+        kind: "state",
+        confidence: 1,
+        sources: [
+          {
+            path: draft.sourcePath,
+            quote,
+            from: draft.from,
+            to: draft.to,
+            line: draft.line,
+          },
+        ],
+      });
+    }
+
+    const unique = dedupeFacts(facts);
+    if (unique.length === 0) return { inserted: 0, skipped: 0 };
+
+    const existing = this.getBibleFile();
+    const current = existing ? await this.app.vault.cachedRead(existing) : "";
+    let nextContent: string;
+    let inserted: number;
+    let skipped: number;
+
+    if (existing) {
+      const result = mergeFactsIntoBible(current, unique, this.getStoryBiblePath());
+      nextContent = result.content;
+      inserted = result.inserted;
+      skipped = result.skipped;
+    } else {
+      nextContent = renderStoryBible(unique, {
+        biblePath: this.getStoryBiblePath(),
+        date: new Date().toISOString().slice(0, 10),
+      });
+      inserted = unique.length;
+      skipped = 0;
+    }
+
+    if (inserted > 0) {
+      if (existing) await this.cacheStore.backupStoryBible(current);
+      await this.writeBible(nextContent);
+      this.cache.bibleHash = hashString(nextContent);
+      this.cache.bibleFacts = parseStoryBible(nextContent, this.getStoryBiblePath());
+      this.bibleContent = nextContent;
+
+      const insertedKeys = new Set(unique.map(factKey));
+      this.cache.proposals = this.cache.proposals
+        .filter((proposal) => !insertedKeys.has(factKey(proposal.fact)))
+        .map((proposal) => ({ ...proposal, baseBibleHash: this.cache.bibleHash }));
+      this.cache.dismissed = this.cache.dismissed.filter((key) => !insertedKeys.has(key));
+      await this.save();
+      this.emit();
+    }
+
+    await this.notify(
+      inserted > 0
+        ? `OWA: ${inserted} fact${inserted === 1 ? "" : "s"} added to the Story Bible${skipped > 0 ? `; ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped` : ""}.`
+        : "OWA: that fact is already in the Story Bible.",
+    );
+
+    return { inserted, skipped };
   }
 
   async setProposalVisibility(id: string, visibility: Visibility): Promise<void> {

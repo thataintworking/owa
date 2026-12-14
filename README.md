@@ -2,26 +2,28 @@
 
 A local-first writing assistant for Obsidian with two jobs:
 
-1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and **Dismiss**, and optional checking while you type.
+1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and an **Ignore** menu, and optional checking while you type.
 2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Conflicts tab that reports only real contradictions.
 
-Everything runs through one chat model. Ollama is the default and recommended provider; OWA can also use an OpenAI-compatible API. The plugin ID and folder remain `ollama-grammar` so existing installs keep working; the display name is **Ollama Writing Assistant (OWA)**.
+Everything runs through one chat model. Ollama is the default and recommended provider; OWA can also use an OpenAI-compatible API. The plugin ID and install folder are `ollama-writing-assistant`; the display name is **Ollama Writing Assistant (OWA)**.
 
 The default provider is Ollama, with host `http://mimir.local:11434` and model `gemma4:26b`, temperature `0` and `think: false`.
 
 ## Features
 
 - Wavy, colour-coded underlines for spelling, grammar, punctuation, clarity, concision, style and tone.
-- Hover a suggestion to see the original text, the replacement and an explanation. Accept applies one edit; Dismiss hides it.
-- Automatic checks are debounced and scoped to the current paragraph or the whole note.
+- Hover a suggestion to see the original text, the replacement and an explanation. Accept applies one edit; the Ignore menu can suppress just this occurrence or every matching suggestion.
+- Automatic checks are debounced and scoped to the edited paragraph or the whole note.
+- Optional whole-note grammar check when Obsidian starts or you open or switch to a note.
 - Long text is split into paragraph-aware chunks. The status bar and the OWA panel show progress.
 - Frontmatter, fenced code blocks and inline code are masked with spaces so offsets stay stable.
-- The OWA side panel has a **Review** tab for proposed Story Bible facts and a **Conflicts** tab for contradictions.
+- The OWA side panel has a **Grammar** tab listing the current note's suggestions, a **Review** tab for proposed Story Bible facts, and a **Conflicts** tab for contradictions. Click a grammar row to jump to that issue.
 - Facts are classified with Obsidian callout tags: `[!canon]`, `[!secret]`, `[!planned]`, `[!belief]`, `[!lie]` and `[!intentional]`.
 - Every proposal has a checkbox, a visibility dropdown, its source quote and an **Open** button that jumps to the source.
 - **Preview** shows the proposed Story Bible before anything is written.
 - **Accept selected** writes only after you click it. A backup of the existing Story Bible is made first, and the plugin refuses to write if the file changed underneath the review.
 - The seed note (`Characters and Notes`) is only read. It is never modified after seeding.
+- Right-click selected chapter text to extract editable facts using nearby context and add them to the Story Bible.
 - A remote model asks for consent **once per operation**, not once per chunk.
 - A spinner runs in the status bar while work is in progress. The panel has a progress bar and a **Cancel** button. Cancel is cooperative: the current request finishes, then the loop stops.
 
@@ -51,18 +53,20 @@ npm run build
 To install into a vault:
 
 ```bash
-mkdir -p "/path/to/YourVault/.obsidian/plugins/ollama-grammar"
-cp main.js manifest.json styles.css "/path/to/YourVault/.obsidian/plugins/ollama-grammar/"
+mkdir -p "/path/to/YourVault/.obsidian/plugins/ollama-writing-assistant"
+cp main.js manifest.json styles.css "/path/to/YourVault/.obsidian/plugins/ollama-writing-assistant/"
 ```
 
-Then open Obsidian → **Settings → Community plugins**, reload the plugin list if needed, and enable **Ollama Writing Assistant**. Because the folder ID is still `ollama-grammar`, an existing enable entry keeps working.
+Then open Obsidian → **Settings → Community plugins**, reload the plugin list if needed, and enable **Ollama Writing Assistant**. The plugin ID and folder must both be `ollama-writing-assistant`.
+
+If you previously installed OWA as `ollama-grammar`, copy `data.json`, `continuity-cache.json` and any `Story Bible backup *.md` files from the old plugin folder to the new one before removing the old folder. The enable entry is per plugin ID, so the renamed plugin must be enabled once.
 
 After replacing `main.js` or `styles.css` in a running vault, reload OWA by toggling it off and on under **Settings → Community plugins**, or restart Obsidian. A reload is also required after updating the plugin to pick up new commands and status-bar controls.
 
 For development, run `npm run dev` in one terminal and symlink the project folder into the vault's plugins directory:
 
 ```bash
-ln -s "$PWD" "/path/to/YourVault/.obsidian/plugins/ollama-grammar"
+ln -s "$PWD" "/path/to/YourVault/.obsidian/plugins/ollama-writing-assistant"
 ```
 
 ## Usage Guide
@@ -77,7 +81,7 @@ This is the end-to-end guide to using OWA. The [Reference](#reference) sections 
 4. Enable continuity features if you want the Story Bible and conflict checking.
 5. Open the OWA panel with the **book-open** ribbon icon or the **Open panel** command. The panel normally opens automatically after a scan or when pending facts or conflicts exist.
 
-The status bar shows the active note's suggestion count and pending Story Bible facts; conflicts appear there when no suggestions or pending facts are shown. Click the status-bar text to open the OWA panel. When the active note has suggestions, two chevron buttons also appear next to the count; they move to the previous or next suggestion.
+The status bar shows the active note's suggestion count and pending Story Bible facts; conflicts appear there when no suggestions or pending facts are shown. Click the status-bar text to open the OWA panel on the last tab you used. When the active note has suggestions, two chevron buttons also appear next to the count; they move to the previous or next suggestion.
 
 ### 1a. Optional: use an OpenAI-compatible API
 
@@ -93,12 +97,19 @@ Ollama remains the default and primary provider. If you prefer another OpenAI-co
 
 ### 2. Check grammar and style
 
-- **While typing:** if **Check while typing** is enabled, OWA waits for the configured pause, then checks the current paragraph or the whole note.
-- **Opening a note:** opening or switching to a note does not start a check by itself. Automatic checking is triggered by a document change. To check a note immediately after opening it, run **Check writing (selection or note)** or click the spell-check ribbon icon.
+- **While typing:** if **Check while typing** is enabled, OWA waits for the configured pause, then checks the edited paragraph or the whole note.
+- **Opening a note:** if **Check when opening notes** is enabled, OWA runs a whole-note check when Obsidian starts and when you switch to a Markdown note. It does not run when the setting is off.
+- **Stale underlines:** if you edit text inside an underline, the old suggestion disappears immediately. The edited paragraph is rechecked after the pause, while suggestions in other paragraphs remain.
+- **If Check while typing is off:** editing still removes an outdated underline, but no automatic recheck runs. Run a manual grammar check to get new suggestions.
 - **Manual check:** run **Check writing (selection or note)**. If text is selected, only the selection is checked; otherwise the whole note is checked.
-- **Panel button:** click **Check grammar** in the OWA panel's action row to check the whole current note immediately. It ignores any selection and does not change settings or text. While the check runs, a small **Checking grammar…** spinner appears in the panel header.
+- **Panel button:** click **Check grammar** in the OWA panel's action row to check the whole current note immediately. It switches the panel to the **Grammar** tab. It ignores any selection and does not change settings or text. While the check runs, a small **Checking grammar…** spinner appears in the panel header.
+- **Grammar tab:** lists the current note's suggestions in document order. Click a row to scroll to the issue and place the cursor after it. The tab count updates as issues appear, change or disappear. The status-bar click opens the panel on the last tab used.
 - **Current paragraph:** run **Check current paragraph** to check only the paragraph under the cursor.
-- **Apply or dismiss:** hover a wavy underline to open the card. **Accept** replaces the highlighted text; **Dismiss** removes the suggestion without changing the text.
+- **Apply or ignore:** hover a wavy underline to open the card. **Accept** replaces the highlighted text. **Ignore** opens a menu:
+  - **This occurrence** saves a rule for this specific spot, using the surrounding sentence as a fuzzy context anchor.
+  - **Everywhere** saves a rule for this correction across all notes. It matches the changed word or short phrase, so variants such as `the Masters` → `the Master`, `Masters` → `Master` and `Yes, Masters.` → `Yes, Master.` are covered.
+
+  Both options persist across future checks and reloads. Matching is case-insensitive and whitespace-normalized. **Everywhere** rules also ignore the issue type and surrounding punctuation. Use **Settings → Ignored grammar suggestions** to remove a rule or reset all of them. Context-anchored rules usually survive small edits because matching is fuzzy; if you heavily rewrite the surrounding sentence, the suggestion may return and can be ignored again.
 - **Apply all:** run **Apply all suggestions in the active note** to apply every displayed suggestion in one undoable step.
 - **Clear:** run **Clear suggestions in the active note** to remove the underlines without changing the text.
 - **Long notes:** OWA splits long text into paragraph-aware chunks and checks each chunk. The status bar and panel show progress.
@@ -112,7 +123,7 @@ Scrolling around looking for underlines is not necessary.
 - **Editor menu:** right-click in the note and choose **OWA: next suggestion** or **OWA: previous suggestion**.
 - **Keyboard:** OWA does not assign default hotkeys for these commands. Open **Settings → Hotkeys**, search for “grammar suggestion”, and assign your own keys.
 
-When you jump to an issue, OWA scrolls it into view, places the cursor after it so another jump advances, and shows a notice such as `OWA 3/7 Grammar: “teh” → “the”`. Navigation does not change the text. Hover the underline to accept or dismiss it, or use **Apply all**.
+When you jump to an issue, OWA scrolls it into view, places the cursor after it so another jump advances, and shows a notice such as `OWA 3/7 Grammar: “teh” → “the”`. Navigation does not change the text. Hover the underline to accept or ignore it, or use **Apply all**.
 
 If a note has no suggestions, OWA reports that there is nothing to move to. Run a grammar check first.
 
@@ -191,11 +202,24 @@ The six visibility tags are:
 - `[!lie]` — a deliberate false statement by a character; not objective truth. Use `[!belief]` when the character sincerely believes it, and `[!lie]` when the character knows it is false.
 - `[!intentional]` — a deliberate metafictional inconsistency such as a disguise, unreliable narration or retcon.
 
+### 8a. Add a chapter selection to the Story Bible
+
+You can capture a fact directly from a chapter without running a full scan.
+
+1. Select the relevant word or phrase in the note.
+2. Right-click and choose **OWA: add selection to Story Bible…**.
+3. OWA sends the selection and nearby context to the configured model. If the model is remote, it asks for consent once.
+4. Review the editable fact cards. OWA tries to identify the entity from context; for example, selecting `flat-chested` can resolve to the nearby character.
+5. Adjust the category, entity, attribute, value or visibility if needed.
+6. Select the facts to add and click **Add to Story Bible**.
+
+OWA backs up an existing Story Bible first and skips duplicates. If extraction fails or is canceled, the modal falls back to a manual form prefilled with the selected text and nearby context. Source links point to the current note.
+
 ### 9. Progress, cancellation and remote models
 
 The status bar shows the current stage and a spinner while work is running, for example `OWA: scanning chapters 14/60`. While a grammar check is running, the OWA panel header also shows a small **Checking grammar…** spinner. The panel shows a progress bar, the current file, a message and a **Cancel** button. Cancelling stops after the current request because Obsidian's `requestUrl` cannot abort an in-flight HTTP call. Completed files stay cached; the current file is retried on the next scan.
 
-Local models keep text on your network. If the configured model is remote, OWA asks for consent once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing. The provider's retention policy is outside OWA's control.
+Local models keep text on your network. If the configured model is remote, OWA asks for consent once per operation: seed, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing. The provider's retention policy is outside OWA's control.
 
 ### 10. Commands and hotkeys
 
@@ -216,7 +240,7 @@ Search the command palette for “OWA” or the command name below.
 | Continuity: check for contradictions | Compares chapter facts with the Story Bible. |
 | Story Bible: open | Opens the Story Bible if it exists. |
 
-The editor right-click menu also contains **Check writing with OWA**, **OWA: next suggestion**, **OWA: previous suggestion**, **OWA: extract facts from this note** and **Open Ollama Writing Assistant**.
+The editor right-click menu also contains **Check writing with OWA**, **OWA: next suggestion**, **OWA: previous suggestion**, **OWA: add selection to Story Bible…**, **OWA: extract facts from this note** and **Open Ollama Writing Assistant**.
 
 No hotkeys are assigned by default for the suggestion-navigation commands or the continuity commands. Assign your own under **Settings → Hotkeys**.
 
@@ -263,13 +287,13 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 
 ### Safety and privacy
 
-- The Story Bible is written only after **Accept selected**. The Review tab is a queue, not an autosave.
+- The Story Bible is written only after **Accept selected** or after confirming **Add to Story Bible** in the selection modal. The Review tab is a queue, not an autosave.
 - Existing Story Bibles are backed up to the plugin folder as `Story Bible backup <timestamp>.md`. The ten most recent backups are kept.
 - Before writing, OWA checks that the Story Bible hash still matches the revision the proposals were prepared against. If you edited the file during review, it asks you to rescan instead of overwriting your changes.
 - Manual Story Bible edits are not backed up by OWA; use Obsidian's file recovery. OWA creates a backup only when it writes the file itself.
 - The seed note is never modified.
-- Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: seed, scan, extract, check or re-check. Cancelling the dialog sends nothing.
-- The continuity cache lives in `.obsidian/plugins/ollama-grammar/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
+- Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: seed, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing.
+- The continuity cache lives in `.obsidian/plugins/ollama-writing-assistant/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
 
 ### Settings
 
@@ -278,7 +302,9 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - **API key** — optional. Shown only for OpenAI-compatible providers, sent as a `Bearer` token and stored in the plugin's data file.
 - **Disable model thinking** — Ollama only; recommended for reasoning models.
 - **Temperature** — 0 by default.
-- **Check while typing**, **Automatic check scope**, **Pause before checking** — grammar behaviour.
+- **Check while typing**, **Automatic check scope**, **Pause before checking** — grammar behaviour while editing. Automatic scope can be **Edited paragraph** or **Whole note**.
+- **Check when opening notes** — runs a whole-note check when Obsidian starts or when you switch to a Markdown note. Off by default.
+- **Ignored grammar suggestions** — lists saved **This occurrence** and **Everywhere** rules. Remove individual rules or reset them all; the next grammar check will show removed suggestions again.
 - **Maximum characters per request** — chunk size for grammar and continuity.
 - **Enable continuity features** — turns the Story Bible commands and panel behaviour on or off.
 - **Story Bible path** — default `Story Bible.md`.
@@ -296,6 +322,7 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - The seed extraction is broad, but it is one model pass. If a canon detail is important, check that it appears in the Review tab before accepting; you can also add bullets to the Story Bible manually.
 - Scanning a full book is slow on a 26B model. The current vault has roughly 360,000 characters of chapters, which is dozens of requests and can take tens of minutes. Use **Extract current note** for a quick check, or a smaller model for scanning.
 - Automatic grammar checking is debounced and does not start a second request while one is already running for that editor. Large models may be too slow for comfortable live checking.
+- **This occurrence** ignore rules use fuzzy sentence context. They normally survive small edits and update themselves when matched, but a substantial rewrite can make the rule stop matching. The saved rule remains under **Ignored grammar suggestions** until you remove it.
 - Remote models — cloud models proxied through Ollama or public OpenAI-compatible endpoints — may send text outside your network. OWA asks once per operation, but the provider's retention policy is outside its control.
 - OpenAI-compatible support is best-effort. Servers differ in JSON-schema support, model discovery, auth and token limits; see [Optional: use an OpenAI-compatible API](#1a-optional-use-an-openai-compatible-api).
 - The plugin is desktop-only in the manifest because it talks to an external model server.
@@ -303,9 +330,11 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 ### Project layout
 
 ```
-manifest.json              plugin metadata (ID stays ollama-grammar)
+manifest.json              plugin metadata (ID: ollama-writing-assistant)
 src/main.ts                lifecycle, commands, grammar orchestration, status bar
-src/editor.ts              CodeMirror decorations, hover card, accept/dismiss
+src/editor.ts              CodeMirror decorations, hover card, accept/ignore menu
+src/grammar-ignore.ts      persistent grammar ignore rules and fuzzy context matching
+src/grammar-merge.ts       merges scoped results without clearing other paragraphs
 src/prompt.ts              grammar prompt, JSON schema, masking, chunking
 src/llm.ts                 Ollama and OpenAI-compatible HTTP clients, remote detection
 src/settings.ts            settings model and settings tab
@@ -315,6 +344,7 @@ src/continuity/bible.ts    Story Bible parser, renderer and merge logic
 src/continuity/prompts.ts  seed, chapter and adjudication prompts/schemas
 src/continuity/cache.ts    hidden cache and Story Bible backups
 src/continuity/service.ts  seed, scan, extract, accept, conflict orchestration
+src/continuity/add-selection-modal.ts  editable modal for adding selected facts
 src/continuity/view.ts     Review/Conflicts side panel
 src/continuity/consent.ts  cloud-model consent dialog
 styles.css                 underlines, tooltip, panel, progress and modal styling

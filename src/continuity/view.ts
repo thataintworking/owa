@@ -9,12 +9,11 @@ import {
   type WorkspaceLeaf,
 } from "obsidian";
 import type OwaPlugin from "../main";
+import type { GrammarSnapshot, OwaPanelTab } from "../types";
 import { VISIBILITIES, type Conflict, type Fact, type Proposal, type Visibility } from "./types";
 import { findQuote, sourceLabel } from "./util";
 
 export const OWA_VIEW_TYPE = "owa-panel";
-
-type Tab = "review" | "conflicts";
 
 function button(
   parent: HTMLElement,
@@ -69,11 +68,14 @@ class PreviewModal extends Modal {
 }
 
 export class OwaView extends ItemView {
-  private tab: Tab = "review";
+  private tab: OwaPanelTab = "review";
   private unchecked = new Set<string>();
   private unsubscribe: (() => void) | null = null;
   private unsubscribeGrammar: (() => void) | null = null;
+  private unsubscribeGrammarIssues: (() => void) | null = null;
   private grammarIndicator: HTMLElement | null = null;
+  private grammarTabButton: HTMLButtonElement | null = null;
+  private grammarSignature = "";
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -95,6 +97,7 @@ export class OwaView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.tab = this.plugin.getLastPanelTab();
     this.addAction("file-text", "Open Story Bible", () => {
       void this.plugin.service.openStoryBible();
     });
@@ -108,6 +111,9 @@ export class OwaView extends ItemView {
     this.unsubscribeGrammar = this.plugin.onGrammarStateChange(() => {
       this.updateGrammarIndicator();
     });
+    this.unsubscribeGrammarIssues = this.plugin.onGrammarIssuesChange(() => {
+      this.refreshGrammar();
+    });
     this.render();
   }
 
@@ -116,7 +122,10 @@ export class OwaView extends ItemView {
     this.unsubscribe = null;
     this.unsubscribeGrammar?.();
     this.unsubscribeGrammar = null;
+    this.unsubscribeGrammarIssues?.();
+    this.unsubscribeGrammarIssues = null;
     this.grammarIndicator = null;
+    this.grammarTabButton = null;
   }
 
   private get service() {
@@ -128,25 +137,81 @@ export class OwaView extends ItemView {
   }
 
   private renderGrammarAction(parent: HTMLElement): void {
-    const buttonEl = button(parent, "Check grammar", () => void this.plugin.checkCurrentNote(), {
-      icon: "spell-check",
-    });
+    const buttonEl = button(
+      parent,
+      "Check grammar",
+      () => {
+        this.plugin.setLastPanelTab("grammar");
+        if (this.tab !== "grammar") {
+          this.render("grammar");
+        }
+        void this.plugin.checkCurrentNote();
+      },
+      { icon: "spell-check" },
+    );
     buttonEl.title = "Check the whole current note";
   }
 
-  private render(): void {
+  private setTab(tab: OwaPanelTab): void {
+    this.tab = tab;
+    this.plugin.setLastPanelTab(tab);
+    this.render(tab);
+  }
+
+  private grammarSnapshotSignature(snapshot: GrammarSnapshot | null): string {
+    if (!snapshot) return "";
+    return [
+      snapshot.path,
+      ...snapshot.issues.map((issue) =>
+        [
+          issue.id,
+          issue.type,
+          issue.original,
+          issue.suggestion,
+          issue.explanation,
+        ].join("\u0001"),
+      ),
+    ].join("\u0000");
+  }
+
+  private refreshGrammar(): void {
+    const snapshot = this.plugin.getGrammarSnapshot();
+    const count = snapshot?.issues.length ?? 0;
+    this.grammarTabButton?.setText(`Grammar (${count})`);
+
+    if (this.tab !== "grammar") return;
+    if (this.grammarSnapshotSignature(snapshot) === this.grammarSignature) return;
+    this.render();
+  }
+
+  private render(forceTab?: OwaPanelTab): void {
     const scroll = this.contentEl.scrollTop;
     this.contentEl.empty();
     this.contentEl.addClass("owa-view");
 
-    const focus = this.service.consumePanelFocus();
-    if (focus) this.tab = focus;
+    const settings = this.plugin.settings;
+    if (forceTab) {
+      this.tab = forceTab;
+      this.plugin.setLastPanelTab(forceTab);
+      this.service.consumePanelFocus();
+    } else {
+      const focus = this.service.consumePanelFocus();
+      if (focus) {
+        this.tab = focus;
+        this.plugin.setLastPanelTab(focus);
+      }
+    }
+    if (!settings.continuityEnabled && this.tab !== "grammar") {
+      this.tab = "grammar";
+      this.plugin.setLastPanelTab("grammar");
+    }
 
     const proposals = this.service.getProposals();
     const conflicts = this.service.getConflicts();
     const work = this.service.getWork();
-    const settings = this.plugin.settings;
     const bible = this.service.getBibleFactSummary();
+    const grammar = this.plugin.getGrammarSnapshot();
+    this.grammarSignature = this.grammarSnapshotSignature(grammar);
 
     const ids = new Set(proposals.map((proposal) => proposal.id));
     for (const id of [...this.unchecked]) {
@@ -156,68 +221,71 @@ export class OwaView extends ItemView {
     this.renderHeader(work, proposals, conflicts);
     if (work.working) this.renderProgress(work);
 
-    if (!settings.continuityEnabled) {
-      const grammarActions = this.contentEl.createDiv({ cls: "owa-actions" });
-      this.renderGrammarAction(grammarActions);
-      this.contentEl.createEl("p", {
-        cls: "owa-empty",
-        text: "Continuity features are disabled. Enable them under Settings → Ollama Writing Assistant → Story Bible and continuity.",
-      });
-      this.contentEl.scrollTop = scroll;
-      return;
-    }
-
     const tabs = this.contentEl.createDiv({ cls: "owa-tabs" });
-    const reviewTab = tabs.createEl("button", {
-      text: `Review (${proposals.length})`,
-      cls: `owa-tab${this.tab === "review" ? " is-active" : ""}`,
+    const grammarTab = tabs.createEl("button", {
+      text: `Grammar (${grammar?.issues.length ?? 0})`,
+      cls: `owa-tab${this.tab === "grammar" ? " is-active" : ""}`,
     });
-    reviewTab.addEventListener("click", () => {
-      this.tab = "review";
-      this.render();
-    });
-    const conflictsTab = tabs.createEl("button", {
-      text: `Conflicts (${conflicts.length})`,
-      cls: `owa-tab${this.tab === "conflicts" ? " is-active" : ""}`,
-    });
-    conflictsTab.addEventListener("click", () => {
-      this.tab = "conflicts";
-      this.render();
-    });
+    this.grammarTabButton = grammarTab;
+    grammarTab.addEventListener("click", () => this.setTab("grammar"));
+
+    if (settings.continuityEnabled) {
+      const reviewTab = tabs.createEl("button", {
+        text: `Review (${proposals.length})`,
+        cls: `owa-tab${this.tab === "review" ? " is-active" : ""}`,
+      });
+      reviewTab.addEventListener("click", () => this.setTab("review"));
+
+      const conflictsTab = tabs.createEl("button", {
+        text: `Conflicts (${conflicts.length})`,
+        cls: `owa-tab${this.tab === "conflicts" ? " is-active" : ""}`,
+      });
+      conflictsTab.addEventListener("click", () => this.setTab("conflicts"));
+    }
 
     const actions = this.contentEl.createDiv({ cls: "owa-actions" });
     this.renderGrammarAction(actions);
-    button(actions, "Seed Story Bible", () => void this.service.seedStoryBible(), {
-      cls: "mod-cta",
-      disabled: work.working,
-      icon: "book-plus",
-    });
-    button(actions, "Scan vault", () => void this.service.scanVault(), {
-      disabled: work.working,
-      icon: "search",
-    });
-    button(actions, "Extract current note", () => void this.service.extractCurrentNote(), {
-      disabled: work.working,
-      icon: "file-search",
-    });
-    button(actions, "Check continuity", () => void this.service.checkContinuity(), {
-      disabled: work.working || bible.facts === 0,
-      icon: "list-checks",
-    });
-    if (bible.exists) {
-      button(actions, "Open Story Bible", () => void this.service.openStoryBible(), {
-        icon: "file-text",
+
+    if (settings.continuityEnabled) {
+      button(actions, "Seed Story Bible", () => void this.service.seedStoryBible(), {
+        cls: !bible.exists || bible.facts === 0 ? "mod-cta" : undefined,
+        disabled: work.working,
+        icon: "book-plus",
+      });
+      button(actions, "Scan vault", () => void this.service.scanVault(), {
+        disabled: work.working,
+        icon: "search",
+      });
+      button(actions, "Extract current note", () => void this.service.extractCurrentNote(), {
+        disabled: work.working,
+        icon: "file-search",
+      });
+      button(actions, "Check continuity", () => void this.service.checkContinuity(), {
+        disabled: work.working || bible.facts === 0,
+        icon: "list-checks",
+      });
+      if (bible.exists) {
+        button(actions, "Open Story Bible", () => void this.service.openStoryBible(), {
+          icon: "file-text",
+        });
+      }
+
+      this.contentEl.createEl("div", {
+        cls: "owa-bible-summary",
+        text: bible.exists
+          ? `Story Bible: ${bible.path} · ${bible.facts} fact${bible.facts === 1 ? "" : "s"}`
+          : `Story Bible not created yet · ${bible.path}`,
+      });
+    } else {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "Continuity features are disabled. Grammar checking still works; enable continuity under Settings → Ollama Writing Assistant → Story Bible and continuity.",
       });
     }
 
-    this.contentEl.createEl("div", {
-      cls: "owa-bible-summary",
-      text: bible.exists
-        ? `Story Bible: ${bible.path} · ${bible.facts} fact${bible.facts === 1 ? "" : "s"}`
-        : `Story Bible not created yet · ${bible.path}`,
-    });
-
-    if (this.tab === "review") {
+    if (this.tab === "grammar") {
+      this.renderGrammar(grammar);
+    } else if (this.tab === "review") {
       this.renderReview(proposals, work.working);
     } else {
       this.renderConflicts(conflicts, work.working);
@@ -225,6 +293,74 @@ export class OwaView extends ItemView {
 
     this.contentEl.scrollTop = scroll;
   }
+
+  private renderGrammar(grammar: GrammarSnapshot | null): void {
+    if (!grammar) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "Open a Markdown note to see grammar suggestions.",
+      });
+      return;
+    }
+
+    if (grammar.path) {
+      this.contentEl.createEl("div", {
+        cls: "owa-grammar-note",
+        text: grammar.path,
+      });
+    }
+
+    if (grammar.issues.length === 0) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No grammar suggestions in this note. Click Check grammar to run a check.",
+      });
+      return;
+    }
+
+    for (const issue of grammar.issues) {
+      const item = this.contentEl.createDiv({
+        cls: "owa-grammar-item",
+        attr: {
+          role: "button",
+          tabindex: "0",
+          title: "Go to this suggestion",
+        },
+      });
+
+      const head = item.createDiv({ cls: "owa-grammar-head" });
+      badge(head, issue.type, `owa-grammar-type owa-grammar-${issue.type}`);
+
+      const change = item.createDiv({ cls: "owa-grammar-change" });
+      change.createSpan({ cls: "owa-grammar-original", text: issue.original });
+      change.createSpan({ cls: "owa-grammar-arrow", text: "→" });
+      change.createSpan({
+        cls: "owa-grammar-suggestion",
+        text: issue.suggestion || "(delete)",
+      });
+
+      if (issue.explanation) {
+        item.createEl("div", {
+          cls: "owa-grammar-explanation",
+          text: issue.explanation,
+        });
+      }
+
+      const activate = () => {
+        if (!this.plugin.focusGrammarIssue(issue.id)) {
+          new Notice("OWA: this suggestion is out of date.");
+          this.refreshGrammar();
+        }
+      };
+      item.addEventListener("click", activate);
+      item.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        activate();
+      });
+    }
+  }
+
 
   private renderHeader(
     work: ReturnType<OwaView["service"]["getWork"]>,

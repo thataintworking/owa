@@ -32,7 +32,7 @@
 
 /* Hover card ------------------------------------------------------------- */
 
-.ollama-grammar-tooltip {
+.owa-tooltip {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -114,6 +114,12 @@
 
 .og-tooltip-actions button {
   cursor: pointer;
+}
+
+.og-tooltip-actions .og-ignore-button::after {
+  content: " ▾";
+  font-size: 9px;
+  opacity: 0.7;
 }
 
 /* Status bar ------------------------------------------------------------- */
@@ -393,6 +399,71 @@
   line-height: 1.45;
 }
 
+/* Grammar list -------------------------------------------------------- */
+
+.owa-grammar-note {
+  margin: 2px 0 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-grammar-item {
+  margin-bottom: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  cursor: pointer;
+}
+
+.owa-grammar-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.owa-grammar-item:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.owa-grammar-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.owa-grammar-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.owa-grammar-original {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.owa-grammar-arrow {
+  color: var(--text-faint);
+}
+
+.owa-grammar-suggestion {
+  color: var(--text-success, #16a34a);
+  font-weight: 600;
+}
+
+.owa-grammar-explanation {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 /* Review list ---------------------------------------------------------- */
 
 .owa-group {
@@ -465,6 +536,28 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.owa-grammar-spelling {
+  color: #e5484d;
+}
+.owa-grammar-grammar {
+  color: #f76b15;
+}
+.owa-grammar-punctuation {
+  color: #b45309;
+}
+.owa-grammar-clarity {
+  color: #3b82f6;
+}
+.owa-grammar-conciseness {
+  color: #0d9488;
+}
+.owa-grammar-style {
+  color: #8b5cf6;
+}
+.owa-grammar-tone {
+  color: #db2777;
 }
 
 .owa-vis-select {
@@ -639,6 +732,122 @@
 
 .owa-preview-modal .modal-content {
   max-height: 70vh;
+}
+
+/* Add selection modal -------------------------------------------------- */
+
+.owa-add-selection-modal {
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+.owa-selection-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-selection-text {
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--interactive-accent);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  white-space: pre-wrap;
+  max-height: 8em;
+  overflow: auto;
+}
+
+.owa-selection-context {
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.owa-selection-context summary {
+  cursor: pointer;
+}
+
+.owa-selection-context-text {
+  margin-top: 6px;
+  padding: 8px;
+  max-height: 10em;
+  overflow: auto;
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.owa-modal-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  color: var(--text-muted);
+}
+
+.owa-manual-facts-heading {
+  margin: 12px 0 6px;
+  font-weight: 600;
+}
+
+.owa-manual-fact {
+  margin-bottom: 10px;
+  padding: 8px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.owa-manual-fact-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.owa-manual-fact-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+}
+
+.owa-manual-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.owa-manual-field label {
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.owa-manual-field input,
+.owa-manual-field select,
+.owa-manual-field textarea {
+  width: 100%;
+}
+
+.owa-manual-field:nth-child(5),
+.owa-manual-field:nth-child(6) {
+  grid-column: 1 / -1;
+}
+
+.owa-fact-preview {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .owa-preview {
