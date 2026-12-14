@@ -1,7 +1,7 @@
 {
   "name": "obsidian-ollama-writing-assistant",
-  "version": "0.2.0",
-  "description": "Grammar, style and vault-wide continuity review in Obsidian, powered by Ollama or an OpenAI-compatible API.",
+  "version": "0.3.0",
+  "description": "Grammar, style and story-scoped continuity review in Obsidian, powered by Ollama or an OpenAI-compatible API.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",

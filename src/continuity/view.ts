@@ -223,6 +223,8 @@ export class OwaView extends ItemView {
     const conflicts = this.service.getConflicts();
     const work = this.service.getWork();
     const grammar = this.plugin.getGrammarSnapshot();
+    const activeStory = this.service.getActiveStory();
+    const hasStory = !settings.multiStory || Boolean(activeStory);
     const cachedSources = this.service.getCachedChapterSources();
     this.grammarSignature = this.grammarSnapshotSignature(grammar);
 
@@ -232,6 +234,14 @@ export class OwaView extends ItemView {
     }
 
     this.renderHeader(work, proposals, conflicts);
+    if (settings.multiStory) {
+      this.contentEl.createDiv({
+        cls: "owa-story-summary",
+        text: activeStory
+          ? `Story: ${activeStory.name}`
+          : "No active story — open a note inside a story folder.",
+      });
+    }
     if (work.working) this.renderProgress(work);
 
     const tabs = this.contentEl.createDiv({ cls: "owa-tabs" });
@@ -283,21 +293,21 @@ export class OwaView extends ItemView {
       this.renderGrammarAction(actions);
       this.renderGrammar(grammar);
     } else if (this.tab === "continuity") {
-      this.renderContinuityActions(work.working);
-      this.renderConflicts(conflicts, work.working);
+      this.renderContinuityActions(work.working, hasStory);
+      this.renderConflicts(conflicts, work.working, hasStory);
     } else if (this.tab === "sources") {
-      this.renderSources(cachedSources, work.working);
+      this.renderSources(cachedSources, work.working, hasStory);
     } else {
-      this.renderReview(proposals, work.working);
+      this.renderReview(proposals, work.working, hasStory);
     }
 
     this.contentEl.scrollTop = scroll;
   }
 
-  private renderContinuityActions(working: boolean): void {
+  private renderContinuityActions(working: boolean, hasStory: boolean): void {
     const actions = this.contentEl.createDiv({ cls: "owa-actions" });
     button(actions, "Check continuity", () => void this.service.checkContinuity(), {
-      disabled: working,
+      disabled: working || !hasStory,
       icon: "list-checks",
     });
   }
@@ -305,18 +315,19 @@ export class OwaView extends ItemView {
   private renderSources(
     cachedSources: Array<{ path: string; facts: number }>,
     working: boolean,
+    hasStory: boolean,
   ): void {
     const actions = this.contentEl.createDiv({ cls: "owa-actions" });
     button(actions, "Add Reference Facts", () => this.plugin.openAddFactsModal(), {
-      disabled: working,
+      disabled: working || !hasStory,
       icon: "file-plus",
     });
     button(actions, "Scan Story Files", () => void this.service.scanVault(), {
-      disabled: working,
+      disabled: working || !hasStory,
       icon: "search",
     });
     button(actions, "Extract Current Note", () => void this.service.extractCurrentNote(), {
-      disabled: working,
+      disabled: working || !hasStory,
       icon: "file-search",
     });
 
@@ -325,7 +336,7 @@ export class OwaView extends ItemView {
       text: "Add Reference Facts: broad extraction from selected reference or canon files. Results go to Review.",
     });
     help.createEl("p", {
-      text: "Scan Story Files: chapter extraction from every non-excluded Markdown file. Results go to Review.",
+      text: "Scan Story Files: chapter extraction from every non-excluded Markdown file in the active story. Results go to Review.",
     });
     help.createEl("p", {
       text: "Extract Current Note: chapter extraction from the active note. Results go to Review.",
@@ -335,6 +346,14 @@ export class OwaView extends ItemView {
       cls: "owa-source-heading",
       text: "Cached chapter sources",
     });
+
+    if (!hasStory) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No active story. Open a note inside a story folder.",
+      });
+      return;
+    }
 
     if (cachedSources.length === 0) {
       this.contentEl.createEl("p", {
@@ -493,7 +512,14 @@ export class OwaView extends ItemView {
     });
   }
 
-  private renderReview(proposals: Proposal[], working: boolean): void {
+  private renderReview(proposals: Proposal[], working: boolean, hasStory: boolean): void {
+    if (!hasStory) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No active story. Open a note inside a story folder.",
+      });
+      return;
+    }
     if (proposals.length === 0) {
       this.contentEl.createEl("p", {
         cls: "owa-empty",
@@ -607,7 +633,14 @@ export class OwaView extends ItemView {
     }
   }
 
-  private renderConflicts(conflicts: Conflict[], working: boolean): void {
+  private renderConflicts(conflicts: Conflict[], working: boolean, hasStory: boolean): void {
+    if (!hasStory) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No active story. Open a note inside a story folder.",
+      });
+      return;
+    }
     if (conflicts.length === 0) {
       this.contentEl.createEl("p", {
         cls: "owa-empty",

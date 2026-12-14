@@ -1,9 +1,9 @@
 {
   "id": "ollama-writing-assistant",
   "name": "Ollama Writing Assistant (OWA)",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.4.0",
-  "description": "Grammar, style and vault-wide continuity review powered by Ollama or another OpenAI-compatible API.",
+  "description": "Grammar, style and story-scoped continuity review powered by Ollama or another OpenAI-compatible API.",
   "author": "Ron",
   "authorUrl": "",
   "isDesktopOnly": true

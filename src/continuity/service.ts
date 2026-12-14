@@ -2,6 +2,7 @@ import { normalizePath, TFile, type App } from "obsidian";
 import { extractJson, maskIgnoredRegions, splitIntoChunks } from "../prompt";
 import type { OwaSettings } from "../settings";
 import { LlmClient } from "../llm";
+import { isPathInStory, storyBiblePath, type StoryProfile } from "../stories";
 import {
   factFromRaw,
   getBibleSection,
@@ -20,6 +21,7 @@ import {
 } from "./prompts";
 import {
   CATEGORY_ORDER,
+  EMPTY_CACHE,
   type Conflict,
   type ContinuityCache,
   type Fact,
@@ -49,6 +51,7 @@ interface ContinuityServiceOptions {
   notify: (message: string, duration?: number) => void;
   confirmCloud: (action: string, detail: string) => Promise<boolean>;
   openPanel: () => void;
+  isMultiStory: () => boolean;
 }
 
 const PROPOSAL_ID = (fact: Fact, origin: string, base: string) =>
@@ -93,8 +96,13 @@ function categoryOf(value: unknown): string {
 }
 
 export class ContinuityService {
-  private readonly cacheStore: ContinuityCacheStore;
+  private cacheStore: ContinuityCacheStore;
   private cache: ContinuityCache;
+  private activeStory: StoryProfile | null = null;
+  private multiStoryMode: boolean;
+  private storyChangeQueue: Promise<void> = Promise.resolve();
+  private storyRequest = 0;
+  private switchingStory = false;
   private bibleContent = "";
   private work: WorkState = { working: false, stage: "idle", current: 0, total: 0 };
   private cancelRequested = false;
@@ -103,7 +111,8 @@ export class ContinuityService {
   private initialized = false;
 
   constructor(private readonly options: ContinuityServiceOptions) {
-    this.cacheStore = new ContinuityCacheStore(options.app, options.pluginDir);
+    this.cacheStore = new ContinuityCacheStore(options.app, options.pluginDir, options.pluginDir);
+    this.multiStoryMode = options.isMultiStory();
     this.cache = {
       version: 1,
       bibleHash: "",
@@ -127,10 +136,107 @@ export class ContinuityService {
   async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
+    if (this.options.isMultiStory()) {
+      this.cache = JSON.parse(JSON.stringify(EMPTY_CACHE)) as ContinuityCache;
+      this.bibleContent = "";
+      this.emit();
+      return;
+    }
     this.cache = await this.cacheStore.load();
     this.bibleContent = "";
     await this.refreshBibleFacts();
     this.emit();
+  }
+
+  getActiveStory(): StoryProfile | null {
+    return this.activeStory;
+  }
+
+  setActiveStory(story: StoryProfile | null): Promise<void> {
+    const request = ++this.storyRequest;
+    const run = this.storyChangeQueue.then(async () => {
+      if (request !== this.storyRequest) return;
+      try {
+        await this.applyActiveStory(story);
+      } catch (error) {
+        console.error("OWA: could not switch story", error);
+      }
+    });
+    this.storyChangeQueue = run;
+    return run;
+  }
+
+  private async applyActiveStory(story: StoryProfile | null): Promise<void> {
+    if (this.work.working) return;
+    const mode = this.options.isMultiStory();
+    const modeChanged = mode !== this.multiStoryMode;
+    this.multiStoryMode = mode;
+    const sameStory =
+      !modeChanged &&
+      this.activeStory?.id === story?.id &&
+      this.activeStory?.folder === story?.folder &&
+      this.activeStory?.bibleFile === story?.bibleFile &&
+      this.activeStory?.name === story?.name &&
+      this.activeStory?.excludes === story?.excludes;
+    if (sameStory) return;
+
+    const desiredStory = mode ? story : null;
+    let nextStore = this.cacheStore;
+    let nextCache = this.cache;
+    this.switchingStory = true;
+    try {
+      if (mode) {
+        if (story) {
+          nextStore = new ContinuityCacheStore(
+            this.options.app,
+            normalizePath(`${this.options.pluginDir}/stories/${story.id}`),
+            normalizePath(`${story.folder}/.owa/backups`),
+          );
+          nextCache = await nextStore.load();
+        } else {
+          nextCache = JSON.parse(JSON.stringify(EMPTY_CACHE)) as ContinuityCache;
+        }
+      } else {
+        nextStore = new ContinuityCacheStore(
+          this.options.app,
+          this.options.pluginDir,
+          this.options.pluginDir,
+        );
+        nextCache = await nextStore.load();
+      }
+    } finally {
+      this.switchingStory = false;
+    }
+
+    this.activeStory = desiredStory;
+    this.cacheStore = nextStore;
+    this.cache = nextCache;
+    this.bibleContent = "";
+    try {
+      if (this.getStoryBiblePath()) await this.refreshBibleFacts();
+    } finally {
+      this.emit();
+    }
+  }
+
+  private hasActiveStory(): boolean {
+    if (this.switchingStory) return false;
+    return !this.options.isMultiStory() || Boolean(this.activeStory);
+  }
+
+  private async requireActiveStory(): Promise<boolean> {
+    if (this.switchingStory) {
+      await this.notify("OWA: the active story is changing. Try again.");
+      return false;
+    }
+    if (this.hasActiveStory()) return true;
+    await this.notify("OWA: no active story. Open a note inside a story folder.");
+    return false;
+  }
+
+  private isPathInActiveStory(path: string): boolean {
+    if (!this.options.isMultiStory()) return true;
+    return Boolean(this.activeStory && isPathInStory(path, this.activeStory));
   }
 
   getWork(): WorkState {
@@ -220,6 +326,8 @@ export class ContinuityService {
   }
 
   private async save(): Promise<void> {
+    if (this.switchingStory) return;
+    if (this.options.isMultiStory() && !this.activeStory) return;
     await this.cacheStore.save(this.cache);
   }
 
@@ -244,18 +352,24 @@ export class ContinuityService {
   }
 
   getStoryBiblePath(): string {
+    if (this.options.isMultiStory()) {
+      return this.activeStory ? storyBiblePath(this.activeStory) : "";
+    }
     const raw = this.settings.storyBiblePath.trim() || "Story Bible.md";
     return normalizePath(raw.toLowerCase().endsWith(".md") ? raw : `${raw}.md`);
   }
 
   getBibleFile(): TFile | null {
-    const file = this.app.vault.getAbstractFileByPath(this.getStoryBiblePath());
+    const path = this.getStoryBiblePath();
+    if (!path) return null;
+    const file = this.app.vault.getAbstractFileByPath(path);
     return file instanceof TFile ? file : null;
   }
 
   getInductionFiles(): TFile[] {
     return this.app.vault
       .getMarkdownFiles()
+      .filter((file) => this.isPathInActiveStory(file.path))
       .filter((file) => !this.isExcluded(file.path))
       .sort((a, b) => a.path.localeCompare(b.path));
   }
@@ -267,7 +381,7 @@ export class ContinuityService {
       this.bibleContent = "";
       this.cache.bibleHash = "";
       this.cache.bibleFacts = [];
-      if (changed) await this.save();
+      if (changed && this.hasActiveStory()) await this.save();
       return changed;
     }
 
@@ -284,9 +398,18 @@ export class ContinuityService {
 
   private isExcluded(path: string): boolean {
     if (path === this.getStoryBiblePath()) return true;
-    if (path.startsWith(".obsidian/")) return true;
+    if (path === ".obsidian" || path.startsWith(".obsidian/") || path.includes("/.obsidian/")) {
+      return true;
+    }
+    if (path === ".owa" || path.startsWith(".owa/") || path.includes("/.owa/")) {
+      return true;
+    }
 
-    const patterns = this.settings.continuityExcludes
+    const excludes = [
+      this.settings.continuityExcludes,
+      this.options.isMultiStory() ? this.activeStory?.excludes ?? "" : "",
+    ].join("\n");
+    const patterns = excludes
       .split(/[\n,]+/)
       .map((pattern) => pattern.trim().replace(/^\/+|\/+$/g, ""))
       .filter(Boolean);
@@ -300,6 +423,7 @@ export class ContinuityService {
   private scanFiles(): TFile[] {
     return this.app.vault
       .getMarkdownFiles()
+      .filter((file) => this.isPathInActiveStory(file.path))
       .filter((file) => !this.isExcluded(file.path))
       .sort((a, b) => a.path.localeCompare(b.path));
   }
@@ -317,11 +441,13 @@ export class ContinuityService {
       await this.notify("OWA: another operation is already running.");
       return;
     }
+    if (!(await this.requireActiveStory())) return;
 
     const selected = [...new Map(
       files
         .filter((file) => file.extension === "md")
         .filter((file) => file.path !== this.getStoryBiblePath())
+        .filter((file) => this.isPathInActiveStory(file.path))
         .filter((file) => !this.isExcluded(file.path))
         .map((file) => [file.path, file]),
     ).values()];
@@ -437,10 +563,15 @@ export class ContinuityService {
       await this.notify("OWA: another operation is already running.");
       return;
     }
+    if (!(await this.requireActiveStory())) return;
 
     const active = this.app.workspace.getActiveFile();
     if (!active || active.extension !== "md") {
       await this.notify("OWA: open a Markdown note first.");
+      return;
+    }
+    if (!this.isPathInActiveStory(active.path)) {
+      await this.notify("OWA: this note is outside the active story folder.");
       return;
     }
     if (active.path === this.getStoryBiblePath()) {
@@ -510,6 +641,7 @@ export class ContinuityService {
       await this.notify("OWA: another operation is already running.");
       return;
     }
+    if (!(await this.requireActiveStory())) return;
 
     const files = this.scanFiles();
     if (files.length === 0) {
@@ -886,6 +1018,15 @@ export class ContinuityService {
   async addManualFacts(
     drafts: ManualFactDraft[],
   ): Promise<{ inserted: number; skipped: number }> {
+    if (!(await this.requireActiveStory())) return { inserted: 0, skipped: 0 };
+    if (
+      this.options.isMultiStory() &&
+      drafts.some((draft) => !this.isPathInActiveStory(draft.sourcePath))
+    ) {
+      await this.notify("OWA: these facts are outside the active story folder.");
+      return { inserted: 0, skipped: 0 };
+    }
+
     const facts: Fact[] = [];
 
     for (const draft of drafts) {
@@ -988,12 +1129,14 @@ export class ContinuityService {
   }
 
   async resetDismissed(): Promise<void> {
+    if (!(await this.requireActiveStory())) return;
     this.cache.dismissed = [];
     await this.save();
     this.emit();
   }
 
   async resetIgnoredConflicts(): Promise<void> {
+    if (!(await this.requireActiveStory())) return;
     this.cache.ignored = [];
     await this.save();
     this.emit();
@@ -1244,6 +1387,7 @@ export class ContinuityService {
       await this.notify("OWA: another operation is already running.");
       return;
     }
+    if (!(await this.requireActiveStory())) return;
 
     await this.refreshBibleFacts();
     if (!this.getBibleFile() || this.cache.bibleFacts.length === 0) {

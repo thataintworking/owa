@@ -11,9 +11,10 @@ export class ContinuityCacheStore {
 
   constructor(
     private readonly app: App,
-    private readonly pluginDir: string,
+    private readonly dataDir: string,
+    private readonly backupDir: string = dataDir,
   ) {
-    this.cachePath = normalizePath(`${pluginDir}/continuity-cache.json`);
+    this.cachePath = normalizePath(`${dataDir}/continuity-cache.json`);
   }
 
   async load(): Promise<ContinuityCache> {
@@ -35,20 +36,33 @@ export class ContinuityCacheStore {
   }
 
   async save(cache: ContinuityCache): Promise<void> {
+    await this.ensureFolder(this.dataDir);
     await this.app.vault.adapter.write(this.cachePath, JSON.stringify(cache, null, 2));
   }
 
   async backupStoryBible(content: string): Promise<void> {
     if (!content.trim()) return;
+    await this.ensureFolder(this.backupDir);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").replace("T", " ").slice(0, 19);
-    const name = normalizePath(`${this.pluginDir}/${this.backupPrefix}${stamp}.md`);
+    const name = normalizePath(`${this.backupDir}/${this.backupPrefix}${stamp}.md`);
     await this.app.vault.adapter.write(name, content);
     await this.pruneBackups(10);
   }
 
+  private async ensureFolder(folder: string): Promise<void> {
+    const parts = normalizePath(folder).split("/").filter(Boolean);
+    let current = "";
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      if (!(await this.app.vault.adapter.exists(current))) {
+        await this.app.vault.adapter.mkdir(current);
+      }
+    }
+  }
+
   private async pruneBackups(keep: number): Promise<void> {
     try {
-      const listing = await this.app.vault.adapter.list(this.pluginDir);
+      const listing = await this.app.vault.adapter.list(this.backupDir);
       const backups = listing.files
         .filter((path) => path.includes(this.backupPrefix))
         .sort();

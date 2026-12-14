@@ -1,4 +1,13 @@
-import { MarkdownView, Notice, Plugin, setIcon, type Editor, type WorkspaceLeaf } from "obsidian";
+import {
+  MarkdownView,
+  Notice,
+  normalizePath,
+  Plugin,
+  setIcon,
+  TFolder,
+  type Editor,
+  type WorkspaceLeaf,
+} from "obsidian";
 import { EditorView } from "@codemirror/view";
 import {
   clearIssuesEffect,
@@ -41,8 +50,10 @@ import { confirmCloudConsent } from "./continuity/consent";
 import { AddSelectionToStoryBibleModal } from "./continuity/add-selection-modal";
 import { AddFactsFromFilesModal } from "./continuity/add-files-modal";
 import { ContinuityService } from "./continuity/service";
-import type { SelectionCapture } from "./continuity/types";
+import type { ContinuityCache, SelectionCapture } from "./continuity/types";
 import { OWA_VIEW_TYPE, OwaView } from "./continuity/view";
+import { isPathInStory, StoryManager, type StoryProfile } from "./stories";
+import { StoryDesignationModal, StoryFolderPickerModal } from "./story-modal";
 
 interface CheckOptions {
   mask: boolean;
@@ -108,6 +119,7 @@ function shortened(value: string, max = 70): string {
 export default class OwaPlugin extends Plugin {
   settings: OwaSettings = { ...DEFAULT_SETTINGS };
   service!: ContinuityService;
+  storyManager!: StoryManager;
 
   private statusBar: HTMLElement | null = null;
   private statusIcon: HTMLElement | null = null;
@@ -132,9 +144,10 @@ export default class OwaPlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadSettings();
 
-    this.addSettingTab(new OwaSettingTab(this.app, this));
-
     const pluginDir = this.manifest.dir ?? ".obsidian/plugins/ollama-writing-assistant";
+    this.storyManager = new StoryManager(this.app, pluginDir);
+    if (this.settings.multiStory) await this.storyManager.discover();
+
     this.service = new ContinuityService({
       app: this.app,
       pluginDir,
@@ -143,9 +156,17 @@ export default class OwaPlugin extends Plugin {
       confirmCloud: (action, detail) =>
         confirmCloudConsent(this.app, action, detail, this.settings.model, this.settings.host),
       openPanel: () => void this.openPanel(),
+      isMultiStory: () => this.settings.multiStory,
     });
     await this.service.init();
-    this.register(this.service.onChange(() => this.refreshStatusBar()));
+    await this.syncActiveStory();
+    this.register(
+      this.service.onChange(() => {
+        this.refreshStatusBar();
+        if (!this.service.getWork().working) void this.syncActiveStory();
+      }),
+    );
+    this.addSettingTab(new OwaSettingTab(this.app, this));
 
     const refreshStoryBible = (): void => {
       void this.service
@@ -168,6 +189,9 @@ export default class OwaPlugin extends Plugin {
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
         if (file.path === this.service.getStoryBiblePath()) refreshStoryBible();
+        if (this.settings.multiStory && file instanceof TFolder) {
+          void this.reconfigureStories();
+        }
       }),
     );
     this.registerEvent(
@@ -187,6 +211,9 @@ export default class OwaPlugin extends Plugin {
         ) {
           refreshStoryBible();
         }
+        if (this.settings.multiStory && file instanceof TFolder) {
+          void this.reconfigureStories();
+        }
       }),
     );
 
@@ -197,13 +224,18 @@ export default class OwaPlugin extends Plugin {
         this.syncIssueCount();
         this.refreshStatusBar();
         this.emitGrammarIssuesChange();
-        if (leaf?.view instanceof MarkdownView) this.scheduleOpenCheck();
+        if (leaf?.view instanceof MarkdownView) {
+          void this.syncActiveStoryForPath(leaf.view.file?.path ?? null);
+          this.scheduleOpenCheck();
+        }
       }),
     );
 
     this.registerEvent(
       this.app.workspace.on("file-open", () => {
-        if (this.app.workspace.getActiveViewOfType(MarkdownView)) {
+        const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (active) {
+          void this.syncActiveStoryForPath(active.file?.path ?? null);
           this.scheduleOpenCheck();
         }
       }),
@@ -250,6 +282,7 @@ export default class OwaPlugin extends Plugin {
         if (
           this.settings.continuityEnabled &&
           this.app.workspace.getActiveFile()?.path !== this.service.getStoryBiblePath() &&
+          this.isPathInActiveStory(this.app.workspace.getActiveFile()?.path ?? "") &&
           editor.getSelection().trim()
         ) {
           menu.addItem((item) =>
@@ -271,6 +304,22 @@ export default class OwaPlugin extends Plugin {
             .setTitle("Open Ollama Writing Assistant")
             .setIcon("book-open")
             .onClick(() => void this.openPanel()),
+        );
+      }),
+    );
+
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!this.settings.multiStory || !(file instanceof TFolder)) return;
+        if (!file.path || file.path === "/") return;
+        if (file.path.split("/").some((part) => part.startsWith("."))) return;
+        const existing =
+          this.storyManager.getStories().find((story) => story.folder === file.path) ?? null;
+        menu.addItem((item) =>
+          item
+            .setTitle(existing ? "OWA: edit story settings" : "OWA: designate as story folder")
+            .setIcon("book-open")
+            .onClick(() => this.openStoryDesignation(file.path, existing)),
         );
       }),
     );
@@ -353,6 +402,7 @@ export default class OwaPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.layoutReady = true;
       this.scheduleOpenCheck();
+      if (this.settings.multiStory) void this.reconfigureStories();
 
       // The file index can be incomplete while onload runs. Re-read the Story
       // Bible once the workspace is ready so a restored cache cannot leave the
@@ -593,7 +643,199 @@ export default class OwaPlugin extends Plugin {
       new Notice("OWA: another operation is already running.");
       return;
     }
+    if (this.settings.multiStory && !this.service.getActiveStory()) {
+      new Notice("OWA: no active story. Open a note inside a story folder.");
+      return;
+    }
     new AddFactsFromFilesModal(this.app, this.service).open();
+  }
+
+  private getActiveMarkdownPath(): string | null {
+    const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (active?.file) return active.file.path;
+    if (this.lastActiveCMView?.dom.isConnected) {
+      return this.getFilePathForView(this.lastActiveCMView) || null;
+    }
+    return null;
+  }
+
+  private isPathInActiveStory(path: string): boolean {
+    if (!this.settings.multiStory) return true;
+    const story = this.service.getActiveStory();
+    return Boolean(story && isPathInStory(path, story));
+  }
+
+  private async syncActiveStoryForPath(path: string | null): Promise<void> {
+    if (!this.settings.multiStory || this.service.getWork().working) return;
+    const story = path ? this.storyManager.inferFromPath(path) : null;
+    this.storyManager.setActiveStory(story);
+    await this.service.setActiveStory(story);
+    this.refreshStatusBar();
+  }
+
+  private async syncActiveStory(): Promise<void> {
+    if (!this.settings.multiStory) {
+      this.storyManager.setActiveStory(null);
+      await this.service.setActiveStory(null);
+      return;
+    }
+
+    const path = this.getActiveMarkdownPath();
+    const story = path !== null
+      ? this.storyManager.inferFromPath(path)
+      : this.storyManager.getActiveStory();
+    this.storyManager.setActiveStory(story);
+    await this.service.setActiveStory(story);
+    this.refreshStatusBar();
+  }
+
+  async reconfigureStories(): Promise<void> {
+    if (this.settings.multiStory) await this.storyManager.discover();
+    if (this.service.getWork().working) {
+      new Notice("OWA: wait for the current operation to finish before changing stories.");
+      return;
+    }
+    await this.syncActiveStory();
+  }
+
+  openStoryDesignation(
+    folder: string,
+    existing: StoryProfile | null = null,
+    after?: () => void,
+  ): void {
+    new StoryDesignationModal(
+      this.app,
+      this.storyManager,
+      folder,
+      existing,
+      () => {
+        void this.reconfigureStories().then(() => after?.());
+      },
+    ).open();
+  }
+
+  openStoryFolderPicker(after?: () => void): void {
+    const existing = this.storyManager.getStories().map((story) => story.folder);
+    const overlapsExisting = (path: string): boolean =>
+      existing.some(
+        (folder) =>
+          path === folder ||
+          path.startsWith(`${folder}/`) ||
+          folder.startsWith(`${path}/`),
+      );
+    const folders = this.app.vault
+      .getAllLoadedFiles()
+      .filter((file): file is TFolder => file instanceof TFolder)
+      .filter(
+        (folder) =>
+          Boolean(folder.path) &&
+          folder.path !== "/" &&
+          !folder.path.split("/").some((part) => part.startsWith(".")) &&
+          !overlapsExisting(folder.path),
+      )
+      .sort((left, right) => left.path.localeCompare(right.path));
+
+    if (folders.length === 0) {
+      new Notice("OWA: no eligible folders are available.");
+      return;
+    }
+    new StoryFolderPickerModal(this.app, folders, (folder) => {
+      this.openStoryDesignation(folder.path, null, after);
+    }).open();
+  }
+
+  async migrateSingleStoryToMulti(): Promise<void> {
+    await this.storyManager.discover();
+    if (this.storyManager.getStories().length > 0) return;
+    const raw = this.settings.storyBiblePath.trim() || "Story Bible.md";
+    const biblePath = normalizePath(raw.toLowerCase().endsWith(".md") ? raw : `${raw}.md`);
+    const slash = biblePath.lastIndexOf("/");
+    if (slash <= 0) return;
+
+    const folder = biblePath.slice(0, slash);
+    const bibleFile = biblePath.slice(slash + 1);
+    if (folder.split("/").some((part) => part.startsWith("."))) return;
+    const tfolder = this.app.vault.getAbstractFileByPath(folder);
+    if (!(tfolder instanceof TFolder)) return;
+
+    try {
+      const story = await this.storyManager.designate(
+        folder,
+        folder.split("/").pop() || folder,
+        bibleFile,
+        "",
+      );
+      await this.copyLegacyStoryData(story);
+      new Notice("OWA: the current single Story Bible was added as a story folder.");
+    } catch (error) {
+      console.error("OWA: single-story migration failed", error);
+    }
+  }
+
+  private async copyLegacyStoryData(story: StoryProfile): Promise<void> {
+    const pluginDir = this.manifest.dir ?? ".obsidian/plugins/ollama-writing-assistant";
+    const adapter = this.app.vault.adapter;
+    const oldCachePath = normalizePath(`${pluginDir}/continuity-cache.json`);
+    const newCacheDir = this.storyManager.getCacheDir(story);
+    const newCachePath = normalizePath(`${newCacheDir}/continuity-cache.json`);
+
+    if ((await adapter.exists(oldCachePath)) && !(await adapter.exists(newCachePath))) {
+      const oldText = await adapter.read(oldCachePath);
+      try {
+        const parsed = JSON.parse(oldText) as ContinuityCache;
+        const inStory = (path: string): boolean =>
+          path === story.folder || path.startsWith(`${story.folder}/`);
+        if (parsed.files && typeof parsed.files === "object") {
+          parsed.files = Object.fromEntries(
+            Object.entries(parsed.files).filter(([path]) => inStory(path)),
+          );
+        }
+        if (Array.isArray(parsed.proposals)) {
+          parsed.proposals = parsed.proposals.filter((proposal) =>
+            proposal.fact.sources.every((source) => inStory(source.path)),
+          );
+        }
+        if (Array.isArray(parsed.conflicts)) {
+          parsed.conflicts = parsed.conflicts.filter((conflict) =>
+            conflict.evidence.every((fact) =>
+              fact.sources.every((source) => inStory(source.path)),
+            ),
+          );
+        }
+        await this.ensureVaultFolder(newCacheDir);
+        await adapter.write(newCachePath, JSON.stringify(parsed, null, 2));
+      } catch (error) {
+        console.error("OWA: could not migrate the single-story cache", error);
+      }
+    }
+
+    const backupDir = this.storyManager.getBackupDir(story);
+    try {
+      const listing = await adapter.list(pluginDir);
+      const backups = listing.files.filter((path) => path.includes("Story Bible backup "));
+      if (backups.length > 0) await this.ensureVaultFolder(backupDir);
+      for (const path of backups) {
+        const name = path.split("/").pop();
+        if (!name) continue;
+        const target = normalizePath(`${backupDir}/${name}`);
+        if (!(await adapter.exists(target))) {
+          await adapter.write(target, await adapter.read(path));
+        }
+      }
+    } catch (error) {
+      console.error("OWA: could not copy single-story backups", error);
+    }
+  }
+
+  private async ensureVaultFolder(folder: string): Promise<void> {
+    const parts = normalizePath(folder).split("/").filter(Boolean);
+    let current = "";
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      if (!(await this.app.vault.adapter.exists(current))) {
+        await this.app.vault.adapter.mkdir(current);
+      }
+    }
   }
 
   syncIssueCount(): void {

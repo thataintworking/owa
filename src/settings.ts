@@ -22,6 +22,7 @@ export interface OwaSettings {
   showStatusBar: boolean;
   ignoredGrammarRules: IgnoredGrammarRule[];
   continuityEnabled: boolean;
+  multiStory: boolean;
   storyBiblePath: string;
   continuityExcludes: string;
   conflictConfidence: number;
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: OwaSettings = {
   showStatusBar: true,
   ignoredGrammarRules: [],
   continuityEnabled: true,
+  multiStory: false,
   storyBiblePath: "Story Bible.md",
   continuityExcludes: "Templates/\n.trash/\nAGENTS.md",
   conflictConfidence: 0.6,
@@ -81,7 +83,7 @@ export class OwaSettingTab extends PluginSettingTab {
 
     containerEl.createEl("h2", { text: "Ollama Writing Assistant (OWA)" });
     containerEl.createEl("p", {
-      text: "Inline grammar and style checking, plus a vault-wide Story Bible and continuity review, powered by Ollama or another OpenAI-compatible API.",
+      text: "Inline grammar and style checking, plus a Story Bible and continuity review for one story or several story folders, powered by Ollama or another OpenAI-compatible API.",
     });
 
     new Setting(containerEl)
@@ -387,7 +389,7 @@ export class OwaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Enable continuity features")
-      .setDesc("Adds the OWA panel, Story Bible commands and vault-wide continuity checking.")
+      .setDesc("Adds the OWA panel, Story Bible commands and continuity checking.")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.continuityEnabled).onChange(async (value) => {
           this.plugin.settings.continuityEnabled = value;
@@ -397,21 +399,94 @@ export class OwaSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Story Bible path")
-      .setDesc("The canonical note the continuity checker reads. It is created only after you approve the review.")
-      .addText((text) =>
-        text
-          .setPlaceholder("Story Bible.md")
-          .setValue(this.plugin.settings.storyBiblePath)
+      .setName("Continuity scope")
+      .setDesc("Use one Story Bible for the vault, or designate multiple story folders with one Story Bible each.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("single", "Single story")
+          .addOption("multi", "Multiple stories")
+          .setValue(this.plugin.settings.multiStory ? "multi" : "single")
           .onChange(async (value) => {
-            this.plugin.settings.storyBiblePath = value.trim() || DEFAULT_SETTINGS.storyBiblePath;
+            const multi = value === "multi";
+            this.plugin.settings.multiStory = multi;
             await this.plugin.saveSettings();
+            if (multi) await this.plugin.migrateSingleStoryToMulti();
+            await this.plugin.reconfigureStories();
+            this.display();
           }),
       );
 
+    if (this.plugin.settings.multiStory) {
+      containerEl.createEl("h4", { text: "Stories" });
+      const stories = this.plugin.storyManager.getStories();
+      if (stories.length === 0) {
+        containerEl.createEl("p", {
+          cls: "setting-item-description",
+          text: "No story folders designated yet. Add a folder below or right-click a folder and choose OWA: designate as story folder.",
+        });
+      } else {
+        for (const story of stories) {
+          new Setting(containerEl)
+            .setName(story.name)
+            .setDesc(`${story.folder} · ${story.bibleFile}`)
+            .addButton((button) =>
+              button.setButtonText("Edit").onClick(() => {
+                this.plugin.openStoryDesignation(story.folder, story, () => this.display());
+              }),
+            )
+            .addButton((button) =>
+              button.setButtonText("Remove").onClick(async () => {
+                try {
+                  await this.plugin.storyManager.removeStory(story);
+                  await this.plugin.reconfigureStories();
+                  this.display();
+                  new Notice("OWA: story designation removed. Story files and cache were kept.");
+                } catch (error) {
+                  new Notice(`OWA: could not remove the story: ${error instanceof Error ? error.message : String(error)}`);
+                }
+              }),
+            );
+        }
+      }
+
+      new Setting(containerEl)
+        .setName("Add story folder")
+        .setDesc("Choose a folder, then set its story name and Story Bible filename. A .owa folder will be created inside it.")
+        .addButton((button) =>
+          button.setButtonText("Choose folder").onClick(() => {
+            this.plugin.openStoryFolderPicker(() => this.display());
+          }),
+        );
+
+      new Setting(containerEl)
+        .setName("Refresh stories")
+        .setDesc("Re-read .owa/story.json manifests from story folders.")
+        .addButton((button) =>
+          button.setButtonText("Refresh").onClick(async () => {
+            await this.plugin.storyManager.discover();
+            await this.plugin.reconfigureStories();
+            this.display();
+            new Notice("OWA: story folders refreshed.");
+          }),
+        );
+    } else {
+      new Setting(containerEl)
+        .setName("Story Bible path")
+        .setDesc("The canonical note the continuity checker reads. It is created only after you approve the review.")
+        .addText((text) =>
+          text
+            .setPlaceholder("Story Bible.md")
+            .setValue(this.plugin.settings.storyBiblePath)
+            .onChange(async (value) => {
+              this.plugin.settings.storyBiblePath = value.trim() || DEFAULT_SETTINGS.storyBiblePath;
+              await this.plugin.saveSettings();
+            }),
+        );
+    }
+
     new Setting(containerEl)
       .setName("Excluded files and folders")
-      .setDesc("One per line. Prefixes, filenames or folder names to skip when scanning the vault.")
+      .setDesc("One per line. Prefixes, filenames or folder names to skip when scanning. Story folders may add their own exclusions.")
       .addTextArea((area) => {
         area.inputEl.rows = 4;
         area.inputEl.style.width = "100%";

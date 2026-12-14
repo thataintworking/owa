@@ -3,7 +3,7 @@
 A local-first writing assistant for Obsidian with two jobs:
 
 1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and an **Ignore** menu, and optional checking while you type.
-2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Continuity tab that reports only real contradictions.
+2. **Story-scoped continuity checking** — one canonical Story Bible for a single-story vault, or one per story folder in a multi-story vault, plus a review queue for new facts and a Continuity tab that reports only real contradictions.
 
 Everything runs through one chat model. Ollama is the default and recommended provider; OWA can also use an OpenAI-compatible API. The plugin ID and install folder are `ollama-writing-assistant`; the display name is **Ollama Writing Assistant (OWA)**.
 
@@ -19,6 +19,8 @@ The default provider is Ollama, with host `http://mimir.local:11434` and model `
 - Long text is split into paragraph-aware chunks. The status bar and the OWA panel show progress.
 - Frontmatter, fenced code blocks and inline code are masked with spaces so offsets stay stable.
 - The OWA side panel has four icon tabs: **Grammar**, **Continuity**, **Sources** and **Review**. Grammar lists the current note's suggestions; Continuity shows conflicts; Sources contains reference induction, scan and extract actions plus cached chapter sources; Review contains proposed Story Bible facts. Click a grammar row to jump to that issue.
+- **Single-story and multi-story vaults.** Single-story mode keeps the original vault-wide Story Bible. Multi-story mode gives each designated story folder its own Story Bible, review queue, conflict list, cache and backups. The active story is inferred from the active note path; there is no story selector.
+- Each multi-story folder contains `.owa/story.json` (the story manifest) and `.owa/backups/`. Runtime continuity caches stay in the plugin folder under `stories/<storyId>/`.
 - Facts are classified with Obsidian callout tags: `[!canon]`, `[!secret]`, `[!planned]`, `[!belief]`, `[!lie]` and `[!intentional]`.
 - Every proposal has a checkbox, a visibility dropdown, its source quote and an **Open** button that jumps to the source.
 - **Preview** shows the proposed Story Bible before anything is written.
@@ -61,7 +63,7 @@ cp main.js manifest.json styles.css "/path/to/YourVault/.obsidian/plugins/ollama
 
 Then open Obsidian → **Settings → Community plugins**, reload the plugin list if needed, and enable **Ollama Writing Assistant**. The plugin ID and folder must both be `ollama-writing-assistant`.
 
-If you previously installed OWA as `ollama-grammar`, copy `data.json`, `continuity-cache.json` and any `Story Bible backup *.md` files from the old plugin folder to the new one before removing the old folder. The enable entry is per plugin ID, so the renamed plugin must be enabled once.
+If you previously installed OWA as `ollama-grammar`, copy `data.json`, `continuity-cache.json` and any `Story Bible backup *.md` files from the old plugin folder to the new one before removing the old folder. If you use multi-story mode, copy the `stories/` directory too. The enable entry is per plugin ID, so the renamed plugin must be enabled once.
 
 After replacing `main.js` or `styles.css` in a running vault, reload OWA by toggling it off and on under **Settings → Community plugins**, or restart Obsidian. A reload is also required after updating the plugin to pick up new commands and status-bar controls.
 
@@ -80,7 +82,7 @@ This is the end-to-end guide to using OWA. The [Reference](#reference) sections 
 1. Choose a **Provider** (Ollama by default), then confirm the server URL and model under **Settings → Ollama Writing Assistant**.
 2. Set **Model** to the model you want to use. OWA uses the same model for grammar and continuity.
 3. Leave **Temperature** at `0` unless you deliberately want variation.
-4. Enable continuity features if you want the Story Bible and conflict checking.
+4. Enable continuity features if you want the Story Bible and conflict checking, then choose **Continuity scope**: **Single story** or **Multiple stories**. Multi-story mode is off by default.
 5. Open the OWA panel with the **book-open** ribbon icon or the **Open panel** command. The panel normally opens automatically after a scan or when pending facts or conflicts exist.
 
 The status bar shows the active note's suggestion count and pending Story Bible facts; conflicts appear there when no suggestions or pending facts are shown. Click the status-bar text to open the OWA panel on the last tab you used. When the active note has suggestions, two chevron buttons also appear next to the count; they move to the previous or next suggestion.
@@ -96,6 +98,24 @@ Ollama remains the default and primary provider. If you prefer another OpenAI-co
 5. Public endpoints ask for consent once per operation. `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local and do not prompt.
 
 **YMMV.** “OpenAI-compatible” is a loose family rather than a strict standard. Structured JSON output is the main risk: OWA tries a JSON schema first, falls back to `json_object`, then falls back to plain prompted JSON, and tolerates code fences in the response. Some servers ignore JSON modes, return malformed JSON, require a different auth scheme or do not implement model listing. Model IDs, context limits, output-token limits and reasoning/thinking controls also vary. If a server returns invalid JSON or empty responses, use native Ollama or a server with reliable structured-output support. Ollama remains the recommended setup.
+
+### 1b. Use multiple stories in one vault
+
+Multi-story mode lets independent stories share a vault without sharing a Story Bible, review queue or conflict list.
+
+1. Open **Settings → Ollama Writing Assistant → Story Bible and continuity** and set **Continuity scope** to **Multiple stories**.
+2. Designate a story folder in either of two ways:
+   - Right-click a folder in the file explorer and choose **OWA: designate as story folder**.
+   - Use **Add story folder** in Settings and choose the folder.
+3. Enter a story name and Story Bible filename. The defaults are the folder name and `Story Bible.md`. Designation creates `.owa/story.json` and `.owa/backups/` inside the folder, but does not create the Story Bible.
+4. Open a note inside a story folder. OWA infers that story from the note path and shows its name in the panel.
+5. Use **Add Reference Facts**, **Scan Story Files**, **Extract Current Note**, **Review** and **Check continuity** as usual. In multi-story mode these operations are limited to the active story folder.
+
+There is no story selector. If the active note is outside every story folder, OWA reports **No active story** and disables story operations. Grammar checking still works. Story-folder inference uses the longest matching story folder, and OWA rejects overlapping or nested story folders.
+
+Each story keeps its own runtime cache at `.obsidian/plugins/ollama-writing-assistant/stories/<storyId>/continuity-cache.json`. Story Bible backups are written to `.owa/backups/` inside that story folder. Removing a story designation deletes only `.owa/story.json`; the story files, backups and cache are kept.
+
+When you first enable multi-story mode, OWA tries to migrate the current single-story setup. If the single Story Bible path points inside a folder, that folder is designated as a story and its existing cache and Story Bible backups are copied to the new locations. A Story Bible at the vault root cannot be a story folder; designate a folder or move the Story Bible and update the path first. The old single-story settings are retained so you can switch back.
 
 ### 2. Check grammar and style
 
@@ -138,7 +158,7 @@ The Story Bible is the single source of truth for continuity. You can add facts 
 2. Click **Add Reference Facts**.
 3. Search or browse the multi-select list and check one or more Markdown files.
 4. Click **Add selected reference facts**. OWA extracts broad reference-style facts and puts them in the **Review** tab.
-5. Review the facts, change visibility where needed, and click **Accept selected**. If `Story Bible.md` does not exist, OWA creates it. If it exists, OWA merges the new bullets and backs it up first.
+5. Review the facts, change visibility where needed, and click **Accept selected**. If the active Story Bible does not exist, OWA creates it. If it exists, OWA merges the new bullets and backs it up first. In multi-story mode the picker starts with the active story folder.
 
 Every fact keeps its source file link. Duplicate facts from multiple selected files are merged, with all contributing source links retained. The old Characters and Notes note is now just another selectable source; there is no seed-note setting or special treatment.
 
@@ -162,13 +182,13 @@ The **Sources** tab keeps the ingestion actions together: **Add Reference Facts*
 
 To compare the Story Bible with existing story material:
 
-- **Scan Story Files** checks every non-excluded Markdown file in the vault, chunk by chunk. This is broader than the name suggests: it includes chapters, outlines, notes, ideas, reference documents and any other Markdown file that is not excluded. The Story Bible and `.obsidian/` are always excluded. Configure extra exclusions under **Excluded files and folders**.
-- **Extract current note** checks only the active note. Use this for a quick test or after editing one chapter.
+- **Scan Story Files** checks every non-excluded Markdown file in the active story folder, chunk by chunk. This is broader than the name suggests: it includes chapters, outlines, notes, ideas, reference documents and any other Markdown file in that story that is not excluded. In single-story mode it scans the whole vault. The active Story Bible, `.owa/` and `.obsidian/` are always excluded. Configure extra exclusions under **Excluded files and folders**; multi-story folders can also add their own exclusions in the story settings.
+- **Extract current note** checks only the active note. Use this for a quick test or after editing one chapter. In multi-story mode the note must be inside the active story folder.
 - New facts appear in the **Review** tab. Facts that conflict with an established single-valued fact are not offered as additions; they are kept for the **Continuity** tab.
 - Accept or dismiss the proposals as described above.
 - When you edit a chapter, its cached facts become stale. Re-extract that chapter (**Extract current note**) or rescan (**Scan Story Files**) before checking continuity, or use **Fixed — re-check** on a specific conflict.
 
-Scanning is not yet limited to a story folder. In a multi-story vault, use the exclusion list to keep unrelated folders out of the scan until multi-story scoping is available.
+In multi-story mode, scans and extractions never cross into another story folder. The active story is determined by the note you are working in, not by a selector.
 
 A full scan of a long book can take tens of minutes on a 26B model. The panel shows progress, and **Cancel** stops after the current request. Completed files stay cached; the interrupted file is retried on the next scan.
 
@@ -198,8 +218,8 @@ The Story Bible is a normal Markdown note. You can edit values, add bullets, rem
 - Adding, removing or changing a fact in the recognized format is enough; there is no separate import step.
 - **Pending proposals:** accept them before editing the Story Bible, or rescan/extract afterwards. If the file changed after the proposals were prepared, OWA refuses to accept them to avoid overwriting your edit.
 - **Active operations:** do not edit the Story Bible while a scan or check is running. Wait for it to finish, save your changes, then run **Check continuity**.
-- **Renaming:** if you rename the file, update **Settings → Story Bible path** and run **Check continuity** or reload.
-- **Backups:** OWA creates a backup only when it writes the file itself. Manual edits are not backed up by OWA; use Obsidian's file recovery.
+- **Renaming:** in single-story mode, update **Settings → Story Bible path**. In multi-story mode, edit the story in Settings and change its **Story Bible filename**. Then run **Check continuity** or reload.
+- **Backups:** OWA creates a backup only when it writes the file itself. Manual edits are not backed up by OWA; use Obsidian's file recovery. Single-story backups stay in the plugin folder; multi-story backups go to `.owa/backups/` inside the story folder.
 - Fact bullets must use the documented callouts and headings. Prose outside the callouts is preserved but is not treated as canon. See [Story Bible format](#story-bible-format).
 
 The six visibility tags are:
@@ -243,9 +263,9 @@ Search the command palette for “OWA” or the command name below.
 | Clear suggestions in the active note | Removes underlines without changing text. |
 | Go to next grammar suggestion | Scrolls to the next wavy underline and shows its replacement. |
 | Go to previous grammar suggestion | Same, backwards. |
-| Story Bible: add reference facts | Opens the multi-select file picker and puts extracted reference facts in the Review tab. |
-| Story Bible: extract facts from current note | Does the same for the active note. |
-| Continuity: scan story files for facts | Scans every non-excluded Markdown file across the vault, not only chapter files. |
+| Story Bible: add reference facts | Opens the multi-select file picker for the active story and puts extracted reference facts in the Review tab. |
+| Story Bible: extract facts from current note | Does the same for the active note. In multi-story mode the note must be inside the active story folder. |
+| Continuity: scan story files for facts | Scans every non-excluded Markdown file in the active story folder (or the whole vault in single-story mode). |
 | Continuity: check for contradictions | Compares chapter facts with the Story Bible. |
 
 The editor right-click menu also contains **Check writing with OWA**, **OWA: next suggestion**, **OWA: previous suggestion**, **OWA: add selection to Story Bible…**, **OWA: extract facts from this note** and **Open Ollama Writing Assistant**.
@@ -256,7 +276,7 @@ No hotkeys are assigned by default for the suggestion-navigation commands or the
 
 ### Story Bible format
 
-The Story Bible is a normal Markdown note at the vault root by default. Facts are bullets inside visibility callouts under category and entity headings:
+The Story Bible is a normal Markdown note. In single-story mode it is at the vault root by default (`Story Bible.md`). In multi-story mode each story folder has its own Story Bible at the filename recorded in `.owa/story.json`. Facts are bullets inside visibility callouts under category and entity headings:
 
 ```md
 # Story Bible
@@ -296,12 +316,12 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 ### Safety and privacy
 
 - The Story Bible is written only after **Accept selected** or after confirming **Add to Story Bible** in the selection modal. The Review tab is a queue, not an autosave.
-- Existing Story Bibles are backed up to the plugin folder as `Story Bible backup <timestamp>.md`. The ten most recent backups are kept.
+- Existing Story Bibles are backed up before OWA writes them. In single-story mode backups go to the plugin folder; in multi-story mode they go to the active story's `.owa/backups/` folder. The ten most recent backups are kept per location.
 - Before writing, OWA checks that the Story Bible hash still matches the revision the proposals were prepared against. If you edited the file during review, it asks you to rescan instead of overwriting your changes.
 - Manual Story Bible edits are not backed up by OWA; use Obsidian's file recovery. OWA creates a backup only when it writes the file itself.
 - Source files selected for fact extraction are only read.
 - Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: add reference facts, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing.
-- The continuity cache lives in `.obsidian/plugins/ollama-writing-assistant/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
+- The single-story continuity cache lives in `.obsidian/plugins/ollama-writing-assistant/continuity-cache.json`. In multi-story mode each story has its own cache at `.obsidian/plugins/ollama-writing-assistant/stories/<storyId>/continuity-cache.json`. Deleting a story's cache resets its proposals, dismissed facts, ignored conflicts and chapter cache without touching other stories.
 
 ### Settings
 
@@ -315,8 +335,10 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - **Ignored grammar suggestions** — lists saved **This occurrence** and **Everywhere** rules. Remove individual rules or reset them all; the next grammar check will show removed suggestions again.
 - **Maximum characters per request** — chunk size for grammar and continuity.
 - **Enable continuity features** — turns the Story Bible commands and panel behaviour on or off.
-- **Story Bible path** — default `Story Bible.md`.
-- **Excluded files and folders** — one per line. Defaults include `Templates/`, `.trash/` and `AGENTS.md`. The Story Bible and `.obsidian/` are always excluded from scans.
+- **Continuity scope** — **Single story** keeps the original vault-wide Story Bible. **Multiple stories** turns on story-folder discovery and scopes continuity to the active story.
+- **Stories** (multi-story only) — lists designated story folders with **Edit** and **Remove**, plus **Add story folder** and **Refresh stories**. Edit the story name, Story Bible filename or story-specific exclusions.
+- **Story Bible path** (single-story only) — default `Story Bible.md`.
+- **Excluded files and folders** — one per line. Defaults include `Templates/`, `.trash/` and `AGENTS.md`. The Story Bible, `.owa/` and `.obsidian/` are always excluded from scans.
 - **Minimum conflict confidence** — default 0.6.
 - **Open panel after scans** — default on.
 - **Review queue** — open the panel, reset dismissed facts, reset ignored conflicts.
@@ -326,6 +348,8 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 
 - The model can be wrong. Read a fact or a conflict before acting on it, especially names, titles and domain-specific terms.
 - Continuity is intentionally conservative: it focuses on single-valued attributes. A contradiction buried in a broad attribute such as “Possessions” or “Relationships” may not be flagged. You can still add the fact to the Story Bible and review it by hand.
+- Multi-story mode has no manual selector. The active story follows the active note. A note outside every story folder means there is no active story, and story operations are disabled until you open a note inside one. The last story is kept when no Markdown note is active, such as while the OWA panel or Settings has focus.
+- Story manifests live in hidden `.owa/` folders. If you edit or create `.owa/story.json` outside OWA, use **Settings → Refresh stories** to rediscover them.
 - Reference extraction is broad, but it is one model pass. If a canon detail is important, check that it appears in the Review tab before accepting; you can also add bullets to the Story Bible manually.
 - Scanning a full book is slow on a 26B model. The current vault has roughly 360,000 characters of chapters, which is dozens of requests and can take tens of minutes. Use **Extract current note** for a quick check, or a smaller model for scanning.
 - Automatic grammar checking is debounced and does not start a second request while one is already running for that editor. Large models may be too slow for comfortable live checking.
