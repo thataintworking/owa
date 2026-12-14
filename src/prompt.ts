@@ -291,12 +291,12 @@ export function maskIgnoredRegions(text: string): string {
   // Inkling / CriticMarkup annotations. Mask the whole annotation so OWA does
   // not flag markup it or the Inkling plugin inserted.
   const inkling = [
-    /\{==[\s\S]*?==\}/g,
-    /\{>>[\s\S]*?<<\}/g,
-    /\{\+\+[\s\S]*?\+\+\}/g,
-    /\{--[\s\S]*?--\}/g,
-    /\{~~[\s\S]*?~>[\s\S]*?~~\}/g,
-    /\{[^{}\n]*\b(?:author|time|completed|style|color)=[^{}\n]*\}/g,
+    /\{==[\s\S]*?==}/g,
+    /\{>>[\s\S]*?<</g,
+    /\{\+\+[\s\S]*?\+\+}/g,
+    /\{--[\s\S]*?--}/g,
+    /\{~~[\s\S]*?~>[\s\S]*?~~}/g,
+    /\{[^{}\n]*\b(?:author|time|completed|style|color)=[^{}\n]*}/g,
   ];
   for (const pattern of inkling) {
     for (const match of text.matchAll(pattern)) {
