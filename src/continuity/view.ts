@@ -585,6 +585,17 @@ export class OwaView extends ItemView {
             cls: "owa-link-button",
             icon: "arrow-up-right",
           });
+          if (
+            this.plugin.isInklingEnabled() &&
+            source.path &&
+            source.quote &&
+            source.path !== this.service.getStoryBiblePath()
+          ) {
+            button(body, "Inkling", () => void this.addEvidenceToInkling(fact, conflict), {
+              cls: "owa-link-button",
+              icon: "highlighter",
+            });
+          }
         }
       }
 
@@ -611,6 +622,67 @@ export class OwaView extends ItemView {
     }
     const content = await this.service.previewProposals(ids);
     new PreviewModal(this.app, "Proposed Story Bible changes", content).open();
+  }
+
+  private async addEvidenceToInkling(fact: Fact, conflict: Conflict): Promise<void> {
+    if (!this.plugin.isInklingEnabled()) {
+      new Notice("OWA: enable the Inkling Markup plugin to use this action.");
+      return;
+    }
+
+    const source = fact.sources.find(
+      (item) =>
+        item.path &&
+        item.quote &&
+        item.path !== this.service.getStoryBiblePath(),
+    );
+    if (!source) {
+      new Notice("OWA: this evidence has no chapter source to annotate.");
+      return;
+    }
+
+    const file = this.app.vault.getAbstractFileByPath(source.path);
+    if (!(file instanceof TFile)) {
+      new Notice(`OWA: source file not found: ${source.path}`);
+      return;
+    }
+
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(file);
+    const view = leaf.view;
+    if (!(view instanceof MarkdownView)) return;
+
+    const content = view.editor.getValue();
+    const candidates = [source.quote, fact.value]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .map((value) => value.replace(/^\*\*[^*]+\*\*\s*:?\s*/, "").trim());
+
+    let location: { from: number; to: number } | null = null;
+    for (const candidate of candidates) {
+      location = findQuote(content, candidate);
+      if (location) break;
+    }
+    if (!location) {
+      new Notice("OWA: could not find the evidence quote in the source note.");
+      return;
+    }
+
+    const quote = content.slice(location.from, location.to);
+    const explanation = conflict.explanation.replace(/\s+/g, " ").trim();
+    if (/[{}]/.test(quote) || explanation.includes("<<}")) {
+      new Notice("OWA: this evidence contains Inkling delimiters and was not converted.");
+      return;
+    }
+
+    const safeExplanation = explanation.replace(/<</g, "‹‹").replace(/[{}]/g, "");
+    const markup = `{==${quote}==}{>>OWA continuity: ${safeExplanation}<<}`;
+    const from = view.editor.offsetToPos(location.from);
+    const to = view.editor.offsetToPos(location.to);
+    view.editor.replaceRange(markup, from, to);
+    const end = view.editor.offsetToPos(location.from + markup.length);
+    view.editor.setCursor(end);
+    view.editor.scrollIntoView({ from, to: end }, true);
+    new Notice(`OWA: added an Inkling comment to ${source.path}.`);
   }
 
   private async openSource(fact: Fact): Promise<void> {

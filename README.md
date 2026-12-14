@@ -12,7 +12,8 @@ The default provider is Ollama, with host `http://mimir.local:11434` and model `
 ## Features
 
 - Wavy, colour-coded underlines for spelling, grammar, punctuation, clarity, concision, style and tone.
-- Hover a suggestion to see the original text, the replacement and an explanation. Accept applies one edit; the Ignore menu can suppress just this occurrence or every matching suggestion.
+- Hover a suggestion to see the original text, the replacement and an explanation. Accept applies one edit; the Ignore menu can suppress just this occurrence or every matching suggestion, and can convert the suggestion to Inkling Markup when that plugin is enabled.
+- Inkling Markup integration is manual: convert grammar suggestions from the Ignore menu and add continuity comments from conflict evidence rows. OWA masks Inkling syntax during future checks.
 - Automatic checks are debounced and scoped to the edited paragraph or the whole note.
 - Optional whole-note grammar check when Obsidian starts or you open or switch to a note.
 - Long text is split into paragraph-aware chunks. The status bar and the OWA panel show progress.
@@ -108,8 +109,9 @@ Ollama remains the default and primary provider. If you prefer another OpenAI-co
 - **Apply or ignore:** hover a wavy underline to open the card. **Accept** replaces the highlighted text. **Ignore** opens a menu:
   - **This occurrence** saves a rule for this specific spot, using the surrounding sentence as a fuzzy context anchor.
   - **Everywhere** saves a rule for this correction across all notes. It matches the changed word or short phrase, so variants such as `the Masters` → `the Master`, `Masters` → `Master` and `Yes, Masters.` → `Yes, Master.` are covered.
+  - **Convert to Inkling** appears when the **Inkling Markup** plugin is enabled. It replaces the issue with CriticMarkup syntax: `{~~original~>suggestion~~}`, or `{--original--}` for a deletion. This is manual and undoable; OWA does not inject Inkling syntax automatically.
 
-  Both options persist across future checks and reloads. Matching is case-insensitive and whitespace-normalized. **Everywhere** rules also ignore the issue type and surrounding punctuation. Use **Settings → Ignored grammar suggestions** to remove a rule or reset all of them. Context-anchored rules usually survive small edits because matching is fuzzy; if you heavily rewrite the surrounding sentence, the suggestion may return and can be ignored again.
+  Both options persist across future checks and reloads. Matching is case-insensitive and whitespace-normalized. **Everywhere** rules also ignore the issue type and surrounding punctuation. Use **Settings → Ignored grammar suggestions** to remove a rule or reset all of them. Context-anchored rules usually survive small edits because matching is fuzzy; if you heavily rewrite the surrounding sentence, the suggestion may return and can be ignored again. OWA masks existing Inkling/CriticMarkup annotations during checks so they are not flagged as grammar issues.
 - **Apply all:** run **Apply all suggestions in the active note** to apply every displayed suggestion in one undoable step.
 - **Clear:** run **Clear suggestions in the active note** to remove the underlines without changing the text.
 - **Long notes:** OWA splits long text into paragraph-aware chunks and checks each chunk. The status bar and panel show progress.
@@ -175,6 +177,7 @@ A full scan of a long book can take tens of minutes on a 26B model. The panel sh
 - **If the prose is wrong:** edit the chapter, then click **Fixed — re-check** on the conflict card. OWA re-extracts only the changed source chapters cited by that conflict, re-parses the Story Bible and repeats the adjudication. If the contradiction is gone, the card disappears; if it remains, the card stays with refreshed evidence. This action does not add new facts to the Review queue.
 - **If the Story Bible is wrong:** edit the Story Bible and save it, then click **Fixed — re-check** or **Check continuity**. Both re-parse the Story Bible first.
 - **If the difference is intentional:** click **Not an issue**. This stores an ignore key so the same conflict does not reappear. If you ignored something by mistake, use **Reset ignored conflicts** under Settings → Review queue.
+- **If you use Inkling Markup:** each evidence row has an **Inkling** action when the Inkling Markup plugin is enabled. It inserts `{==evidence quote==}{>>OWA continuity: explanation<<}` into the chapter and leaves the conflict in the panel until you resolve or ignore it. This is manual, undoable and never touches the Story Bible itself.
 - **For a full refresh:** use **Extract current note** or **Scan vault**, then **Check continuity**. This also proposes new facts for review.
 
 A conflict is a snapshot, not a permanent task. There is no separate “resolved” state to clean up: when a later check no longer finds a contradiction, the card disappears. **Not an issue** is different from **Fixed — re-check**: the former suppresses a known false positive, while the latter verifies that your edit actually removed the contradiction.

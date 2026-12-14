@@ -74,6 +74,8 @@ function buildTooltip(
   issue: GrammarIssue,
   onChange?: () => void,
   onIgnore?: (issue: GrammarIssue, scope: GrammarIgnoreScope) => void,
+  onInkling?: (issue: GrammarIssue) => void,
+  showInkling = false,
 ): HTMLElement {
   const root = document.createElement("div");
   root.className = "owa-tooltip";
@@ -144,6 +146,15 @@ function buildTooltip(
         .setIcon("globe")
         .onClick(() => onIgnore?.(issue, "everywhere")),
     );
+    if (showInkling) {
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item
+          .setTitle("Convert to Inkling")
+          .setIcon("highlighter")
+          .onClick(() => onInkling?.(issue)),
+      );
+    }
     menu.showAtMouseEvent(event);
   });
   actions.appendChild(ignore);
@@ -174,6 +185,8 @@ export interface GrammarExtensionOptions {
   ) => void;
   onIssuesChanged?: (view: EditorView) => void;
   onIgnore?: (view: EditorView, issue: GrammarIssue, scope: GrammarIgnoreScope) => void;
+  onInkling?: (view: EditorView, issue: GrammarIssue) => void;
+  isInklingEnabled?: () => boolean;
 }
 
 export function grammarExtension(options: GrammarExtensionOptions = {}): Extension {
@@ -206,6 +219,8 @@ export function grammarExtension(options: GrammarExtensionOptions = {}): Extensi
                 options.onIssuesChanged?.(view);
               }
             },
+            (target) => options.onInkling?.(view, target),
+            Boolean(options.onInkling && options.isInklingEnabled?.()),
           ),
         }),
       };

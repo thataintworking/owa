@@ -220,6 +220,8 @@ export default class OwaPlugin extends Plugin {
         onIgnore: (view, issue, scope) => {
           void this.ignoreGrammarSuggestion(view, issue, scope);
         },
+        isInklingEnabled: () => this.isInklingEnabled(),
+        onInkling: (view, issue) => this.convertGrammarIssueToInkling(view, issue),
       }),
     );
 
@@ -399,6 +401,20 @@ export default class OwaPlugin extends Plugin {
 
   isGrammarChecking(): boolean {
     return this.inFlight > 0;
+  }
+
+  isInklingEnabled(): boolean {
+    const internal = this.app as unknown as {
+      plugins?: {
+        enabledPlugins?: Set<string>;
+        plugins?: Record<string, unknown>;
+      };
+    };
+    const plugins = internal.plugins;
+    return Boolean(
+      plugins?.enabledPlugins?.has("inkling-markup") ||
+        plugins?.plugins?.["inkling-markup"],
+    );
   }
 
   onGrammarStateChange(listener: () => void): () => void {
@@ -714,6 +730,47 @@ export default class OwaPlugin extends Plugin {
       if (getCMView(leaf.view) === view) return leaf;
     }
     return null;
+  }
+
+  private convertGrammarIssueToInkling(view: EditorView, issue: GrammarIssue): void {
+    if (!this.isInklingEnabled()) {
+      new Notice("OWA: enable the Inkling Markup plugin to use this action.");
+      return;
+    }
+
+    const current = view.state.doc.sliceString(issue.from, issue.to);
+    if (current !== issue.original) {
+      view.dispatch({ effects: removeIssueEffect.of(issue.id) });
+      this.emitGrammarIssuesChange();
+      this.refreshStatusBar();
+      new Notice("Suggestion is out of date and was removed.");
+      return;
+    }
+
+    let markup: string;
+    if (!issue.suggestion.trim()) {
+      if (/[{}]/.test(issue.original)) {
+        new Notice("OWA: this suggestion contains Inkling delimiters and was not converted.");
+        return;
+      }
+      markup = `{--${issue.original}--}`;
+    } else {
+      if (/[{}]|~>/.test(issue.original) || /[{}]|~>/.test(issue.suggestion)) {
+        new Notice("OWA: this suggestion contains Inkling delimiters and was not converted.");
+        return;
+      }
+      markup = `{~~${issue.original}~>${issue.suggestion}~~}`;
+    }
+
+    view.dispatch({
+      changes: { from: issue.from, to: issue.to, insert: markup },
+      effects: removeIssueEffect.of(issue.id),
+      annotations: suppressAutoCheck.of(true),
+    });
+    view.focus();
+    this.emitGrammarIssuesChange();
+    this.refreshStatusBar();
+    new Notice("OWA: converted the suggestion to Inkling Markup.", 5000);
   }
 
   private async ignoreGrammarSuggestion(
