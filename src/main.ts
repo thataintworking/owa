@@ -40,6 +40,7 @@ import type {
 } from "./types";
 import { confirmCloudConsent } from "./continuity/consent";
 import { AddSelectionToStoryBibleModal } from "./continuity/add-selection-modal";
+import { AddFactsFromFilesModal } from "./continuity/add-files-modal";
 import { ContinuityService } from "./continuity/service";
 import type { SelectionCapture } from "./continuity/types";
 import { OWA_VIEW_TYPE, OwaView } from "./continuity/view";
@@ -327,9 +328,9 @@ export default class OwaPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "seed-story-bible",
-      name: "Story Bible: seed from canon note",
-      callback: () => void this.service.seedStoryBible(),
+      id: "add-facts-from-files",
+      name: "Story Bible: add facts from files…",
+      callback: () => this.openAddFactsModal(),
     });
 
     this.addCommand({
@@ -588,6 +589,18 @@ export default class OwaPlugin extends Plugin {
       await leaf.setViewState({ type: OWA_VIEW_TYPE, active: true });
     }
     this.app.workspace.revealLeaf(leaf);
+  }
+
+  openAddFactsModal(): void {
+    if (!this.settings.continuityEnabled) {
+      new Notice("OWA: continuity features are disabled in settings.");
+      return;
+    }
+    if (this.service.getWork().working) {
+      new Notice("OWA: another operation is already running.");
+      return;
+    }
+    new AddFactsFromFilesModal(this.app, this.service).open();
   }
 
   syncIssueCount(): void {

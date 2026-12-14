@@ -247,10 +247,10 @@ export class OwaView extends ItemView {
     this.renderGrammarAction(actions);
 
     if (settings.continuityEnabled) {
-      button(actions, "Seed Story Bible", () => void this.service.seedStoryBible(), {
+      button(actions, "Add facts from files…", () => this.plugin.openAddFactsModal(), {
         cls: !bible.exists || bible.facts === 0 ? "mod-cta" : undefined,
         disabled: work.working,
-        icon: "book-plus",
+        icon: "file-plus",
       });
       button(actions, "Scan vault", () => void this.service.scanVault(), {
         disabled: work.working,
@@ -436,7 +436,7 @@ export class OwaView extends ItemView {
     if (proposals.length === 0) {
       this.contentEl.createEl("p", {
         cls: "owa-empty",
-        text: "No pending facts. Seed the Story Bible from your canon note, or scan the vault to propose facts from chapters.",
+        text: "No pending facts. Add facts from files, or scan the vault to propose facts from chapters.",
       });
       return;
     }

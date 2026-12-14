@@ -61,16 +61,29 @@ function lineNumberAt(text: string, offset: number): number {
   return line;
 }
 
+function sourceKey(source: Fact["sources"][number]): string {
+  return [source.path, source.quote ?? "", source.from ?? "", source.to ?? ""].join("\u0000");
+}
+
 function dedupeFacts(facts: Fact[]): Fact[] {
-  const seen = new Set<string>();
-  const result: Fact[] = [];
+  const unique = new Map<string, Fact>();
   for (const fact of facts) {
     const key = factKey(fact);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(fact);
+    const existing = unique.get(key);
+    if (!existing) {
+      unique.set(key, { ...fact, sources: [...fact.sources] });
+      continue;
+    }
+
+    const knownSources = new Set(existing.sources.map(sourceKey));
+    for (const source of fact.sources) {
+      const sourceId = sourceKey(source);
+      if (knownSources.has(sourceId)) continue;
+      existing.sources.push(source);
+      knownSources.add(sourceId);
+    }
   }
-  return result;
+  return [...unique.values()];
 }
 
 function categoryOf(value: unknown): string {
@@ -234,17 +247,11 @@ export class ContinuityService {
     return file instanceof TFile ? file : null;
   }
 
-  getSourceNote(): TFile | null {
-    const configured = this.settings.canonSourcePath.trim();
-    if (configured) {
-      const file = this.app.vault.getAbstractFileByPath(normalizePath(configured));
-      return file instanceof TFile ? file : null;
-    }
-    const candidates = this.app.vault
+  getInductionFiles(): TFile[] {
+    return this.app.vault
       .getMarkdownFiles()
-      .filter((file) => /characters?[\s&_-]*(and|&)?[\s_-]*notes/i.test(file.basename));
-    candidates.sort((a, b) => a.path.length - b.path.length);
-    return candidates[0] ?? null;
+      .filter((file) => !this.isExcluded(file.path))
+      .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   async refreshBibleFacts(): Promise<boolean> {
@@ -271,8 +278,6 @@ export class ContinuityService {
 
   private isExcluded(path: string): boolean {
     if (path === this.getStoryBiblePath()) return true;
-    const source = this.getSourceNote();
-    if (source && path === source.path) return true;
     if (path.startsWith(".obsidian/")) return true;
 
     const patterns = this.settings.continuityExcludes
@@ -297,7 +302,7 @@ export class ContinuityService {
     return Math.max(1, Math.ceil(file.stat.size / Math.max(500, this.settings.maxChars)));
   }
 
-  async seedStoryBible(): Promise<void> {
+  async addFactsFromFiles(files: TFile[]): Promise<void> {
     if (!this.settings.continuityEnabled) {
       await this.notify("OWA: continuity features are disabled in settings.");
       return;
@@ -307,57 +312,109 @@ export class ContinuityService {
       return;
     }
 
-    const source = this.getSourceNote();
-    if (!source) {
-      await this.notify("OWA: set a seed note path in settings, or create a note named Characters and Notes.");
-      return;
-    }
-    if (source.path === this.getStoryBiblePath()) {
-      await this.notify("OWA: the seed note and the Story Bible are the same file. Choose a different seed note.");
+    const selected = [...new Map(
+      files
+        .filter((file) => file.extension === "md")
+        .filter((file) => file.path !== this.getStoryBiblePath())
+        .filter((file) => !this.isExcluded(file.path))
+        .map((file) => [file.path, file]),
+    ).values()];
+    if (selected.length === 0) {
+      await this.notify("OWA: no eligible Markdown files were selected.");
       return;
     }
 
     await this.refreshBibleFacts();
-    const client = this.makeClient(source.stat.size);
+    const maxSize = selected.reduce(
+      (size, file) => Math.max(size, file.stat.size),
+      this.settings.maxChars,
+    );
+    const client = this.makeClient(maxSize);
+    const fileLabel = selected.length === 1 ? `The file "${selected[0].path}"` : `${selected.length} selected Markdown files`;
     if (!(await this.confirmCloud(
-      "Seed the Story Bible",
-      `The seed note "${source.path}" and the current Story Bible will be sent to ${this.settings.model} at ${this.settings.host}.`,
+      "Add facts from files",
+      `${fileLabel} and the current Story Bible will be sent to ${this.settings.model} at ${this.settings.host}.`,
       client,
     ))) return;
 
-    const content = await this.app.vault.cachedRead(source);
-    const text = maskIgnoredRegions(content);
-    const chunks = splitIntoChunks(text, this.settings.maxChars);
-    if (chunks.length === 0) {
-      await this.notify("OWA: the seed note is empty.");
-      return;
-    }
+    this.begin("Adding facts from files", selected.length, selected[0].path);
+    const facts: Fact[] = [];
+    const errors: Array<{ path: string; message: string }> = [];
 
-    this.begin("Seeding Story Bible", chunks.length, source.path);
     try {
-      const facts = await this.extractChunks({
-        source,
-        originalText: content,
-        maskedText: text,
-        chunks,
-        mode: "seed",
-        onChunk: (index, total) => {
-          this.setWork({ current: index + 1, total, file: source.path, stage: "Seeding Story Bible" });
-        },
-      });
+      for (let index = 0; index < selected.length; index++) {
+        if (this.cancelRequested) break;
 
-      if (this.cancelRequested) {
-        await this.notify("OWA: seed cancelled.");
-        return;
+        const file = selected[index];
+        this.setWork({
+          current: index + 1,
+          total: selected.length,
+          file: file.path,
+          stage: "Adding facts from files",
+          message: undefined,
+        });
+
+        try {
+          const content = await this.app.vault.cachedRead(file);
+          const text = maskIgnoredRegions(content);
+          const chunks = splitIntoChunks(text, this.settings.maxChars);
+          if (chunks.length === 0) continue;
+
+          const fileFacts = await this.extractChunks({
+            source: file,
+            originalText: content,
+            maskedText: text,
+            chunks,
+            mode: "seed",
+            onChunk: (chunkIndex, total) => {
+              this.setWork({
+                current: index + 1,
+                total: selected.length,
+                file: file.path,
+                stage: "Adding facts from files",
+                message: total > 1 ? `${chunkIndex + 1}/${total}` : undefined,
+              });
+            },
+          });
+          facts.push(...fileFacts);
+        } catch (error) {
+          errors.push({
+            path: file.path,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
 
-      await this.addProposals("seed", facts);
-      this.setPanelFocus("review");
+      const cancelled = this.cancelRequested;
+      const unique = dedupeFacts(facts);
+      const before = this.cache.proposals.length;
+      await this.addProposals("reference", unique);
+      const added = this.cache.proposals.length - before;
+
+      if (added > 0) this.setPanelFocus("review");
       await this.save();
-      await this.notify(
-        `OWA: ${this.cache.proposals.length} fact${this.cache.proposals.length === 1 ? "" : "s"} ready for review.`,
-      );
-      if (this.settings.autoOpenPanel) this.options.openPanel();
+
+      if (cancelled) {
+        await this.notify(
+          `OWA: stopped. ${added} new fact${added === 1 ? "" : "s"} ready for review.`,
+        );
+      } else if (added > 0) {
+        await this.notify(
+          `OWA: ${added} new fact${added === 1 ? "" : "s"} ready for review.`,
+        );
+      } else {
+        await this.notify("OWA: no new facts were found; they may already be in the Story Bible or dismissed.");
+      }
+
+      if (errors.length > 0) {
+        console.error("OWA file induction errors", errors);
+        await this.notify(
+          `OWA: ${errors.length} file${errors.length === 1 ? "" : "s"} could not be processed. See the developer console for details.`,
+          10000,
+        );
+      }
+
+      if (this.settings.autoOpenPanel && added > 0) this.options.openPanel();
     } catch (error) {
       await this.notify(`OWA: ${error instanceof Error ? error.message : String(error)}`, 10000);
     } finally {
@@ -382,11 +439,6 @@ export class ContinuityService {
     }
     if (active.path === this.getStoryBiblePath()) {
       await this.notify("OWA: this is the Story Bible. Edit it directly, or use Check continuity.");
-      return;
-    }
-    const sourceNote = this.getSourceNote();
-    if (sourceNote && active.path === sourceNote.path) {
-      await this.notify("OWA: this is the seed note. Use Story Bible: seed from canon note.");
       return;
     }
 
@@ -662,6 +714,7 @@ export class ContinuityService {
       // Skills, Backstory...) can legitimately have several facts.
       if (
         origin !== "seed" &&
+        origin !== "reference" &&
         fact.visibility === "canon" &&
         fact.kind !== "change" &&
         isSingleValuedAttribute(fact.attribute)
@@ -694,7 +747,7 @@ export class ContinuityService {
     for (const proposal of selected) {
       if (proposal.baseBibleHash !== this.cache.bibleHash) {
         await this.notify(
-          "OWA: the Story Bible changed after these facts were prepared. Run the seed or scan again so the review is based on the current file.",
+          "OWA: the Story Bible changed after these facts were prepared. Run Add facts from files or scan again so the review is based on the current file.",
           10000,
         );
         return;
@@ -714,10 +767,8 @@ export class ContinuityService {
       inserted = result.inserted;
       skipped = result.skipped;
     } else {
-      const source = this.getSourceNote();
       nextContent = renderStoryBible(facts, {
         biblePath: this.getStoryBiblePath(),
-        sourcePath: source?.path,
         date: new Date().toISOString().slice(0, 10),
       });
       inserted = facts.length;
@@ -965,7 +1016,6 @@ export class ContinuityService {
 
     await this.refreshBibleFacts();
     const group = this.findFactGroup(conflict.entity, conflict.attribute);
-    const sourceNotePath = this.getSourceNote()?.path;
     const paths = [
       ...new Set(
         group
@@ -973,7 +1023,7 @@ export class ContinuityService {
           .flatMap((fact) => fact.sources.map((source) => source.path))
           .filter(Boolean),
       ),
-    ].filter((path) => path !== this.getStoryBiblePath() && path !== sourceNotePath);
+    ].filter((path) => path !== this.getStoryBiblePath());
 
     const changed: Array<{
       file: TFile;
@@ -1150,10 +1200,8 @@ export class ContinuityService {
     const facts = dedupeFacts(selected.map((proposal) => proposal.fact));
     const existing = this.getBibleFile();
     if (!existing) {
-      const source = this.getSourceNote();
       return renderStoryBible(facts, {
         biblePath: this.getStoryBiblePath(),
-        sourcePath: source?.path,
         date: new Date().toISOString().slice(0, 10),
       });
     }
@@ -1189,7 +1237,7 @@ export class ContinuityService {
 
     await this.refreshBibleFacts();
     if (!this.getBibleFile() || this.cache.bibleFacts.length === 0) {
-      await this.notify("OWA: create and seed the Story Bible first.");
+      await this.notify("OWA: add facts from files first.");
       return;
     }
 
@@ -1360,7 +1408,7 @@ export class ContinuityService {
   async openStoryBible(): Promise<void> {
     const file = this.getBibleFile();
     if (!file) {
-      await this.notify("OWA: the Story Bible does not exist yet. Seed it first.");
+      await this.notify("OWA: the Story Bible does not exist yet. Add facts from files first.");
       return;
     }
     await this.app.workspace.getLeaf(false).openFile(file);

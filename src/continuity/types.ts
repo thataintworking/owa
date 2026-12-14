@@ -1,6 +1,6 @@
 export type Visibility = "canon" | "secret" | "planned" | "belief" | "lie" | "intentional";
 export type FactKind = "state" | "change" | "relationship" | "event" | "world-rule" | "other";
-export type ProposalOrigin = "seed" | "chapter" | "current-note";
+export type ProposalOrigin = "seed" | "chapter" | "current-note" | "reference";
 
 export const VISIBILITIES: Visibility[] = [
   "canon",

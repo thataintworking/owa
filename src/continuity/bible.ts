@@ -205,7 +205,7 @@ export function renderStoryBible(
   }
 
   if (out.length <= 5) {
-    out.push("> No facts yet. Run the seed command or scan a chapter.", "");
+    out.push("> No facts yet. Run Add facts from files or scan a chapter.", "");
   }
 
   return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;

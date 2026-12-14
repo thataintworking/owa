@@ -23,7 +23,6 @@ export interface OwaSettings {
   ignoredGrammarRules: IgnoredGrammarRule[];
   continuityEnabled: boolean;
   storyBiblePath: string;
-  canonSourcePath: string;
   continuityExcludes: string;
   conflictConfidence: number;
   autoOpenPanel: boolean;
@@ -47,7 +46,6 @@ export const DEFAULT_SETTINGS: OwaSettings = {
   ignoredGrammarRules: [],
   continuityEnabled: true,
   storyBiblePath: "Story Bible.md",
-  canonSourcePath: "",
   continuityExcludes: "Templates/\n.trash/\nAGENTS.md",
   conflictConfidence: 0.6,
   autoOpenPanel: true,
@@ -400,26 +398,13 @@ export class OwaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Story Bible path")
-      .setDesc("The canonical note the continuity checker reads. It is created only after you approve the seed.")
+      .setDesc("The canonical note the continuity checker reads. It is created only after you approve the review.")
       .addText((text) =>
         text
           .setPlaceholder("Story Bible.md")
           .setValue(this.plugin.settings.storyBiblePath)
           .onChange(async (value) => {
             this.plugin.settings.storyBiblePath = value.trim() || DEFAULT_SETTINGS.storyBiblePath;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("Seed note path")
-      .setDesc("Optional. Your existing Characters and Notes note. Leave blank to detect a note whose name contains Characters and Notes.")
-      .addText((text) =>
-        text
-          .setPlaceholder("Characters and Notes.md")
-          .setValue(this.plugin.settings.canonSourcePath)
-          .onChange(async (value) => {
-            this.plugin.settings.canonSourcePath = value.trim();
             await this.plugin.saveSettings();
           }),
       );
@@ -455,7 +440,7 @@ export class OwaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Open panel after scans")
-      .setDesc("Show the Ollama Writing Assistant panel when a seed, scan or continuity check finishes.")
+      .setDesc("Show the Ollama Writing Assistant panel when file induction, a scan or a continuity check finishes.")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.autoOpenPanel).onChange(async (value) => {
           this.plugin.settings.autoOpenPanel = value;
