@@ -343,6 +343,32 @@
   color: var(--text-muted);
   font-size: 12px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.owa-tab-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.owa-tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.owa-tab-count {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.owa-tab.is-active .owa-tab-count {
+  color: var(--text-normal);
 }
 
 .owa-tab:hover {
@@ -384,19 +410,61 @@
   height: 13px;
 }
 
-.owa-bible-summary {
-  margin: 4px 0 8px;
-  color: var(--text-muted);
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
 .owa-empty {
   padding: 10px;
   border-radius: var(--radius-m);
   background: var(--background-secondary);
   color: var(--text-muted);
   line-height: 1.45;
+}
+
+/* Sources -------------------------------------------------------------- */
+
+.owa-source-help {
+  margin: 4px 0 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.owa-source-help p {
+  margin: 0 0 5px;
+}
+
+.owa-source-heading {
+  margin: 12px 0 6px;
+  font-size: 12px;
+}
+
+.owa-source-list {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  overflow: hidden;
+}
+
+.owa-source-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.owa-source-row:last-child {
+  border-bottom: none;
+}
+
+.owa-source-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.owa-source-count {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
 }
 
 /* Grammar list -------------------------------------------------------- */

@@ -3,7 +3,7 @@
 A local-first writing assistant for Obsidian with two jobs:
 
 1. **Grammar and style checking** — inline wavy underlines, a hover card with **Accept** and an **Ignore** menu, and optional checking while you type.
-2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Conflicts tab that reports only real contradictions.
+2. **Vault-wide continuity checking** — a canonical `Story Bible.md`, a review queue for new facts, and a Continuity tab that reports only real contradictions.
 
 Everything runs through one chat model. Ollama is the default and recommended provider; OWA can also use an OpenAI-compatible API. The plugin ID and install folder are `ollama-writing-assistant`; the display name is **Ollama Writing Assistant (OWA)**.
 
@@ -18,13 +18,13 @@ The default provider is Ollama, with host `http://mimir.local:11434` and model `
 - Optional whole-note grammar check when Obsidian starts or you open or switch to a note.
 - Long text is split into paragraph-aware chunks. The status bar and the OWA panel show progress.
 - Frontmatter, fenced code blocks and inline code are masked with spaces so offsets stay stable.
-- The OWA side panel has a **Grammar** tab listing the current note's suggestions, a **Review** tab for proposed Story Bible facts, and a **Conflicts** tab for contradictions. Click a grammar row to jump to that issue.
+- The OWA side panel has four icon tabs: **Grammar**, **Continuity**, **Sources** and **Review**. Grammar lists the current note's suggestions; Continuity shows conflicts; Sources contains reference induction, scan and extract actions plus cached chapter sources; Review contains proposed Story Bible facts. Click a grammar row to jump to that issue.
 - Facts are classified with Obsidian callout tags: `[!canon]`, `[!secret]`, `[!planned]`, `[!belief]`, `[!lie]` and `[!intentional]`.
 - Every proposal has a checkbox, a visibility dropdown, its source quote and an **Open** button that jumps to the source.
 - **Preview** shows the proposed Story Bible before anything is written.
 - **Accept selected** writes only after you click it. A backup of the existing Story Bible is made first, and the plugin refuses to write if the file changed underneath the review.
 - The Story Bible is built from accepted facts and can be extended at any time from selected Markdown files.
-- **Add facts from files…** opens a multi-select picker, runs broad reference extraction, and puts the results in the Review tab with source links.
+- **Add Reference Facts** opens a multi-select picker, runs broad reference extraction, and puts the results in the Review tab with source links.
 - Right-click selected chapter text to extract editable facts using nearby context and add them to the Story Bible.
 - A remote model asks for consent **once per operation**, not once per chunk.
 - A spinner runs in the status bar while work is in progress. The panel has a progress bar and a **Cancel** button. Cancel is cooperative: the current request finishes, then the loop stops.
@@ -130,14 +130,14 @@ When you jump to an issue, OWA scrolls it into view, places the cursor after it 
 
 If a note has no suggestions, OWA reports that there is nothing to move to. Run a grammar check first.
 
-### 4. Add facts from files
+### 4. Add Reference Facts
 
 The Story Bible is the single source of truth for continuity. You can add facts to it at any time; this is not a one-time setup step.
 
 1. Open the OWA panel.
-2. Click **Add facts from files…**.
+2. Click **Add Reference Facts**.
 3. Search or browse the multi-select list and check one or more Markdown files.
-4. Click **Add facts from selected files**. OWA extracts broad reference-style facts and puts them in the **Review** tab.
+4. Click **Add selected reference facts**. OWA extracts broad reference-style facts and puts them in the **Review** tab.
 5. Review the facts, change visibility where needed, and click **Accept selected**. If `Story Bible.md` does not exist, OWA creates it. If it exists, OWA merges the new bullets and backs it up first.
 
 Every fact keeps its source file link. Duplicate facts from multiple selected files are merged, with all contributing source links retained. The old Characters and Notes note is now just another selectable source; there is no seed-note setting or special treatment.
@@ -156,15 +156,19 @@ The **Review** tab is a queue, not an autosave.
 
 If the Story Bible changed after the proposals were prepared, OWA refuses to accept them and asks you to add facts or scan again. This prevents overwriting manual edits.
 
-### 6. Scan chapters and extract facts
+### 6. Scan story files and extract facts
 
-To compare the Story Bible with existing chapters:
+The **Sources** tab keeps the ingestion actions together: **Add Reference Facts**, **Scan Story Files** and **Extract Current Note**. It also lists the cached chapter sources and their fact counts.
 
-- **Scan vault** checks every Markdown file that is not excluded, chunk by chunk. The Story Bible and `.obsidian/` are always excluded. Configure extra exclusions under **Excluded files and folders**.
+To compare the Story Bible with existing story material:
+
+- **Scan Story Files** checks every non-excluded Markdown file in the vault, chunk by chunk. This is broader than the name suggests: it includes chapters, outlines, notes, ideas, reference documents and any other Markdown file that is not excluded. The Story Bible and `.obsidian/` are always excluded. Configure extra exclusions under **Excluded files and folders**.
 - **Extract current note** checks only the active note. Use this for a quick test or after editing one chapter.
-- New facts appear in the **Review** tab. Facts that conflict with an established single-valued fact are not offered as additions; they are kept for the **Conflicts** tab.
+- New facts appear in the **Review** tab. Facts that conflict with an established single-valued fact are not offered as additions; they are kept for the **Continuity** tab.
 - Accept or dismiss the proposals as described above.
-- When you edit a chapter, its cached facts become stale. Re-extract that chapter (**Extract current note**) or rescan (**Scan vault**) before checking continuity, or use **Fixed — re-check** on a specific conflict.
+- When you edit a chapter, its cached facts become stale. Re-extract that chapter (**Extract current note**) or rescan (**Scan Story Files**) before checking continuity, or use **Fixed — re-check** on a specific conflict.
+
+Scanning is not yet limited to a story folder. In a multi-story vault, use the exclusion list to keep unrelated folders out of the scan until multi-story scoping is available.
 
 A full scan of a long book can take tens of minutes on a 26B model. The panel shows progress, and **Cancel** stops after the current request. Completed files stay cached; the interrupted file is retried on the next scan.
 
@@ -172,7 +176,7 @@ A full scan of a long book can take tens of minutes on a 26B model. The panel sh
 
 1. Accept enough facts into the Story Bible so it has at least one fact.
 2. Click **Check continuity**. OWA re-reads the Story Bible, compares it with the cached chapter facts, and asks the model to adjudicate the candidates.
-3. Open the **Conflicts** tab. Each card shows the entity, attribute, confidence, explanation, values, evidence quotes and **Open** buttons.
+3. Open the **Continuity** tab. Each card shows the entity, attribute, confidence, explanation, values, evidence quotes and **Open** buttons.
 
 **Resolving a conflict**
 
@@ -180,7 +184,7 @@ A full scan of a long book can take tens of minutes on a 26B model. The panel sh
 - **If the Story Bible is wrong:** edit the Story Bible and save it, then click **Fixed — re-check** or **Check continuity**. Both re-parse the Story Bible first.
 - **If the difference is intentional:** click **Not an issue**. This stores an ignore key so the same conflict does not reappear. If you ignored something by mistake, use **Reset ignored conflicts** under Settings → Review queue.
 - **If you use Inkling Markup:** each evidence row has an **Inkling** action when the Inkling Markup plugin is enabled. It inserts `{==evidence quote==}{>>OWA continuity: explanation<<}` into the chapter and leaves the conflict in the panel until you resolve or ignore it. This is manual, undoable and never touches the Story Bible itself.
-- **For a full refresh:** use **Extract current note** or **Scan vault**, then **Check continuity**. This also proposes new facts for review.
+- **For a full refresh:** use **Extract current note** or **Scan Story Files**, then **Check continuity**. This also proposes new facts for review.
 
 A conflict is a snapshot, not a permanent task. There is no separate “resolved” state to clean up: when a later check no longer finds a contradiction, the card disappears. **Not an issue** is different from **Fixed — re-check**: the former suppresses a known false positive, while the latter verifies that your edit actually removed the contradiction.
 
@@ -190,7 +194,7 @@ The checker only reports contradictions for single-valued attributes such as hai
 
 The Story Bible is a normal Markdown note. You can edit values, add bullets, remove facts or change callout tags manually.
 
-- OWA re-parses the Story Bible when you save it (the panel fact count updates) and before every continuity operation: **Add facts from files**, **Check continuity**, **Fixed — re-check**, **Scan vault**, **Extract current note** and **Accept selected**.
+- OWA re-parses the Story Bible when you save it (the panel fact count updates) and before every continuity operation: **Add Reference Facts**, **Check continuity**, **Fixed — re-check**, **Scan Story Files**, **Extract current note** and **Accept selected**.
 - Adding, removing or changing a fact in the recognized format is enough; there is no separate import step.
 - **Pending proposals:** accept them before editing the Story Bible, or rescan/extract afterwards. If the file changed after the proposals were prepared, OWA refuses to accept them to avoid overwriting your edit.
 - **Active operations:** do not edit the Story Bible while a scan or check is running. Wait for it to finish, save your changes, then run **Check continuity**.
@@ -224,7 +228,7 @@ OWA backs up an existing Story Bible first and skips duplicates. If extraction f
 
 The status bar shows the current stage and a spinner while work is running, for example `OWA: scanning chapters 14/60`. While a grammar check is running, the OWA panel header also shows a small **Checking grammar…** spinner. The panel shows a progress bar, the current file, a message and a **Cancel** button. Cancelling stops after the current request because Obsidian's `requestUrl` cannot abort an in-flight HTTP call. Completed files stay cached; the current file is retried on the next scan.
 
-Local models keep text on your network. If the configured model is remote, OWA asks for consent once per operation: add facts from files, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing. The provider's retention policy is outside OWA's control.
+Local models keep text on your network. If the configured model is remote, OWA asks for consent once per operation: add reference facts, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing. The provider's retention policy is outside OWA's control.
 
 ### 10. Commands and hotkeys
 
@@ -239,11 +243,10 @@ Search the command palette for “OWA” or the command name below.
 | Clear suggestions in the active note | Removes underlines without changing text. |
 | Go to next grammar suggestion | Scrolls to the next wavy underline and shows its replacement. |
 | Go to previous grammar suggestion | Same, backwards. |
-| Story Bible: add facts from files… | Opens the multi-select file picker and puts extracted reference facts in the Review tab. |
+| Story Bible: add reference facts | Opens the multi-select file picker and puts extracted reference facts in the Review tab. |
 | Story Bible: extract facts from current note | Does the same for the active note. |
-| Continuity: scan vault for facts | Scans every non-excluded Markdown file. |
+| Continuity: scan story files for facts | Scans every non-excluded Markdown file across the vault, not only chapter files. |
 | Continuity: check for contradictions | Compares chapter facts with the Story Bible. |
-| Story Bible: open | Opens the Story Bible if it exists. |
 
 The editor right-click menu also contains **Check writing with OWA**, **OWA: next suggestion**, **OWA: previous suggestion**, **OWA: add selection to Story Bible…**, **OWA: extract facts from this note** and **Open Ollama Writing Assistant**.
 
@@ -288,7 +291,7 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 3. **Deduplication** compares normalized entity, attribute, value and visibility. Existing Story Bible facts and pending proposals are skipped.
 4. **Conflict candidates** are groups of facts about the same entity and the same **single-valued** attribute. Examples include hair colour, eye colour, height, age, skin colour, build, occupation and breast size. Broad buckets such as Possessions, Relationships, Skills and Backstory can legitimately contain many facts, so they are not treated as contradictory just because values differ.
 5. **Adjudication** sends the evidence to the model with the relevant Story Bible section. The model returns `contradiction`, `compatible`, `explained` or `insufficient`, with a confidence. Only `contradiction` at or above **Minimum conflict confidence** (default 0.6) is shown.
-6. **Evidence** in the Conflicts tab lists every cited fact with its visibility, source link, quote and an **Open** button.
+6. **Evidence** in the Continuity tab lists every cited fact with its visibility, source link, quote and an **Open** button.
 
 ### Safety and privacy
 
@@ -297,7 +300,7 @@ Source links in the bullets are preserved. OWA strips them when comparing values
 - Before writing, OWA checks that the Story Bible hash still matches the revision the proposals were prepared against. If you edited the file during review, it asks you to rescan instead of overwriting your changes.
 - Manual Story Bible edits are not backed up by OWA; use Obsidian's file recovery. OWA creates a backup only when it writes the file itself.
 - Source files selected for fact extraction are only read.
-- Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: add facts from files, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing.
+- Local models keep text on your network. For Ollama, a model is treated as remote when its model entry has a `remote_host` or its name contains `cloud`. For OpenAI-compatible providers, public hostnames are treated as remote; `localhost`, private IPv4 addresses and `.local`/`.lan`/`.internal`/`.home` hostnames are treated as local. A remote model shows a consent dialog once per operation: add reference facts, scan, extract, add selection, check or re-check. Cancelling the dialog sends nothing.
 - The continuity cache lives in `.obsidian/plugins/ollama-writing-assistant/continuity-cache.json`. Deleting it resets proposals, dismissed facts, ignored conflicts and the chapter cache.
 
 ### Settings
@@ -350,7 +353,7 @@ src/continuity/cache.ts    hidden cache and Story Bible backups
 src/continuity/service.ts  reference induction, scan, extract, accept, conflict orchestration
 src/continuity/add-selection-modal.ts  editable modal for adding selected facts
 src/continuity/add-files-modal.ts     multi-select file picker for reference induction
-src/continuity/view.ts     Review/Conflicts side panel
+src/continuity/view.ts     Grammar/Continuity/Sources/Review side panel
 src/continuity/consent.ts  cloud-model consent dialog
 styles.css                 underlines, tooltip, panel, progress and modal styling
 ```

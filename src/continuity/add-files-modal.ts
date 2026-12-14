@@ -19,10 +19,10 @@ export class AddFactsFromFilesModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText("Add facts from files");
+    this.titleEl.setText("Add Reference Facts");
     this.contentEl.addClass("owa-files-modal");
     this.contentEl.createEl("p", {
-      text: "Select one or more Markdown files. OWA extracts reference-style facts and puts them in the Review tab.",
+      text: "Select one or more reference or canon Markdown files. OWA extracts broad reference-style facts and puts them in the Review tab. For chapter continuity, use Scan Story Files or Extract current note.",
     });
 
     const search = this.contentEl.createEl("input", {
@@ -60,7 +60,7 @@ export class AddFactsFromFilesModal extends Modal {
     const cancel = actions.createEl("button", { text: "Cancel" });
     cancel.addEventListener("click", () => this.close());
     this.addButton = actions.createEl("button", {
-      text: "Add facts from selected files",
+      text: "Add selected reference facts",
       cls: "mod-cta",
     });
     this.addButton.addEventListener("click", () => this.addSelected());

@@ -98,7 +98,7 @@ export class ContinuityService {
   private bibleContent = "";
   private work: WorkState = { working: false, stage: "idle", current: 0, total: 0 };
   private cancelRequested = false;
-  private panelFocus: "review" | "conflicts" | null = null;
+  private panelFocus: "review" | "continuity" | null = null;
   private listeners = new Set<() => void>();
   private initialized = false;
 
@@ -157,6 +157,12 @@ export class ContinuityService {
     return this.cache.proposals.length;
   }
 
+  getCachedChapterSources(): Array<{ path: string; facts: number }> {
+    return Object.entries(this.cache.files)
+      .map(([path, entry]) => ({ path, facts: entry.facts.length }))
+      .sort((left, right) => left.path.localeCompare(right.path));
+  }
+
   getConflictCount(): number {
     return this.cache.conflicts.length;
   }
@@ -165,11 +171,11 @@ export class ContinuityService {
     this.emit();
   }
 
-  setPanelFocus(tab: "review" | "conflicts"): void {
+  setPanelFocus(tab: "review" | "continuity"): void {
     this.panelFocus = tab;
   }
 
-  consumePanelFocus(): "review" | "conflicts" | null {
+  consumePanelFocus(): "review" | "continuity" | null {
     const focus = this.panelFocus;
     this.panelFocus = null;
     return focus;
@@ -332,7 +338,7 @@ export class ContinuityService {
     const client = this.makeClient(maxSize);
     const fileLabel = selected.length === 1 ? `The file "${selected[0].path}"` : `${selected.length} selected Markdown files`;
     if (!(await this.confirmCloud(
-      "Add facts from files",
+      "Add Reference Facts",
       `${fileLabel} and the current Story Bible will be sent to ${this.settings.model} at ${this.settings.host}.`,
       client,
     ))) return;
@@ -477,10 +483,12 @@ export class ContinuityService {
       }
 
       this.cache.files[active.path] = { hash: hashString(content), facts };
+      const before = this.cache.proposals.length;
       await this.addProposals("current-note", facts);
-      this.setPanelFocus("review");
+      const added = this.cache.proposals.length - before;
+      if (added > 0) this.setPanelFocus("review");
       await this.save();
-      if (this.settings.autoOpenPanel) this.options.openPanel();
+      if (this.settings.autoOpenPanel && added > 0) this.options.openPanel();
       await this.notify(
         facts.length > 0
           ? `OWA: extracted ${facts.length} fact${facts.length === 1 ? "" : "s"}. Review the proposed additions.`
@@ -517,13 +525,14 @@ export class ContinuityService {
     await this.refreshBibleFacts();
     const client = this.makeClient(this.settings.maxChars);
     if (!(await this.confirmCloud(
-      "Scan the vault for facts",
+      "Scan story files for facts",
       `${files.length} Markdown files and the Story Bible will be sent to ${this.settings.model} at ${this.settings.host}.`,
       client,
     ))) return;
 
     const total = files.reduce((sum, file) => sum + this.estimatedChunks(file), 0);
-    this.begin("Scanning chapters", total);
+    const before = this.cache.proposals.length;
+    this.begin("Scanning story files", total);
     let processed = 0;
     let extractedFiles = 0;
     const errors: string[] = [];
@@ -532,7 +541,7 @@ export class ContinuityService {
       for (const file of files) {
         if (this.cancelRequested) break;
         this.setWork({
-          stage: "Scanning chapters",
+          stage: "Scanning story files",
           current: processed,
           total,
           file: file.path,
@@ -571,9 +580,9 @@ export class ContinuityService {
             maskedText: text,
             chunks,
             mode: "chapter",
-            onChunk: (index, chunkTotal) => {
+            onChunk: (index, _chunkTotal) => {
               this.setWork({
-                stage: "Scanning chapters",
+                stage: "Scanning story files",
                 current: processed + index + 1,
                 total,
                 file: file.path,
@@ -596,8 +605,9 @@ export class ContinuityService {
 
       await this.refreshBibleFacts();
       await this.save();
-      this.setPanelFocus("review");
-      if (this.settings.autoOpenPanel) this.options.openPanel();
+      const added = this.cache.proposals.length - before;
+      if (added > 0) this.setPanelFocus("review");
+      if (this.settings.autoOpenPanel && added > 0) this.options.openPanel();
 
       if (this.cancelRequested) {
         await this.notify(
@@ -605,12 +615,12 @@ export class ContinuityService {
         );
       } else {
         await this.notify(
-          `OWA: scanned ${extractedFiles}/${files.length} files. ${this.cache.proposals.length} fact${this.cache.proposals.length === 1 ? "" : "s"} waiting for review.`,
+          `OWA: scanned ${extractedFiles}/${files.length} story files. ${this.cache.proposals.length} fact${this.cache.proposals.length === 1 ? "" : "s"} waiting for review.`,
         );
       }
       if (errors.length > 0) {
         console.error("OWA scan errors", errors);
-        await this.notify(`OWA: ${errors.length} file${errors.length === 1 ? "" : "s"} could not be scanned. See the developer console for details.`, 10000);
+        await this.notify(`OWA: ${errors.length} story file${errors.length === 1 ? "" : "s"} could not be scanned. See the developer console for details.`, 10000);
       }
     } finally {
       this.finishWork();
@@ -747,7 +757,7 @@ export class ContinuityService {
     for (const proposal of selected) {
       if (proposal.baseBibleHash !== this.cache.bibleHash) {
         await this.notify(
-          "OWA: the Story Bible changed after these facts were prepared. Run Add facts from files or scan again so the review is based on the current file.",
+          "OWA: the Story Bible changed after these facts were prepared. Run Add Reference Facts or scan again so the review is based on the current file.",
           10000,
         );
         return;
@@ -1064,7 +1074,7 @@ export class ContinuityService {
             maskedText: item.masked,
             chunks: item.chunks,
             mode: "chapter",
-            onChunk: (index, chunkTotal) => {
+            onChunk: (index, _chunkTotal) => {
               this.setWork({
                 stage: "Re-checking issue",
                 current: processed + index + 1,
@@ -1161,7 +1171,7 @@ export class ContinuityService {
         this.cache.conflicts.push(updated);
       }
       await this.save();
-      this.setPanelFocus("conflicts");
+      this.setPanelFocus("continuity");
       this.emit();
 
       if (updated) {
@@ -1237,7 +1247,7 @@ export class ContinuityService {
 
     await this.refreshBibleFacts();
     if (!this.getBibleFile() || this.cache.bibleFacts.length === 0) {
-      await this.notify("OWA: add facts from files first.");
+      await this.notify("OWA: Story Bible is missing or empty.");
       return;
     }
 
@@ -1359,7 +1369,7 @@ export class ContinuityService {
       }
 
       this.cache.conflicts = conflicts;
-      this.setPanelFocus("conflicts");
+      this.setPanelFocus("continuity");
       await this.save();
       if (this.settings.autoOpenPanel) this.options.openPanel();
 
@@ -1403,22 +1413,5 @@ export class ContinuityService {
       if (!selected.includes(fact)) selected.push(fact);
     }
     return selected;
-  }
-
-  async openStoryBible(): Promise<void> {
-    const file = this.getBibleFile();
-    if (!file) {
-      await this.notify("OWA: the Story Bible does not exist yet. Add facts from files first.");
-      return;
-    }
-    await this.app.workspace.getLeaf(false).openFile(file);
-  }
-
-  getBibleFactSummary(): { path: string; exists: boolean; facts: number } {
-    return {
-      path: this.getStoryBiblePath(),
-      exists: Boolean(this.getBibleFile()),
-      facts: this.cache.bibleFacts.length,
-    };
   }
 }

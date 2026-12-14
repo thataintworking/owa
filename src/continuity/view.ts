@@ -74,7 +74,7 @@ export class OwaView extends ItemView {
   private unsubscribeGrammar: (() => void) | null = null;
   private unsubscribeGrammarIssues: (() => void) | null = null;
   private grammarIndicator: HTMLElement | null = null;
-  private grammarTabButton: HTMLButtonElement | null = null;
+  private grammarTabCount: HTMLElement | null = null;
   private grammarSignature = "";
 
   constructor(
@@ -98,15 +98,6 @@ export class OwaView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.tab = this.plugin.getLastPanelTab();
-    this.addAction("file-text", "Open Story Bible", () => {
-      void this.plugin.service.openStoryBible();
-    });
-    this.addAction("list-checks", "Check continuity", () => {
-      void this.plugin.service.checkContinuity();
-    });
-    this.addAction("refresh-cw", "Scan vault for facts", () => {
-      void this.plugin.service.scanVault();
-    });
     this.unsubscribe = this.plugin.service.onChange(() => this.render());
     this.unsubscribeGrammar = this.plugin.onGrammarStateChange(() => {
       this.updateGrammarIndicator();
@@ -125,7 +116,7 @@ export class OwaView extends ItemView {
     this.unsubscribeGrammarIssues?.();
     this.unsubscribeGrammarIssues = null;
     this.grammarIndicator = null;
-    this.grammarTabButton = null;
+    this.grammarTabCount = null;
   }
 
   private get service() {
@@ -177,11 +168,33 @@ export class OwaView extends ItemView {
   private refreshGrammar(): void {
     const snapshot = this.plugin.getGrammarSnapshot();
     const count = snapshot?.issues.length ?? 0;
-    this.grammarTabButton?.setText(`Grammar (${count})`);
+    this.grammarTabCount?.setText(String(count));
 
     if (this.tab !== "grammar") return;
     if (this.grammarSnapshotSignature(snapshot) === this.grammarSignature) return;
     this.render();
+  }
+
+  private tabButton(
+    parent: HTMLElement,
+    icon: string,
+    label: string,
+    count: number | undefined,
+    tab: OwaPanelTab,
+    onClick: () => void,
+  ): HTMLElement | null {
+    const buttonEl = parent.createEl("button", {
+      cls: `owa-tab${this.tab === tab ? " is-active" : ""}`,
+      attr: { title: label, "aria-label": label },
+    });
+    const iconEl = buttonEl.createSpan({ cls: "owa-tab-icon" });
+    setIcon(iconEl, icon);
+    let countEl: HTMLElement | null = null;
+    if (count !== undefined) {
+      countEl = buttonEl.createSpan({ cls: "owa-tab-count", text: String(count) });
+    }
+    buttonEl.addEventListener("click", onClick);
+    return countEl;
   }
 
   private render(forceTab?: OwaPanelTab): void {
@@ -209,8 +222,8 @@ export class OwaView extends ItemView {
     const proposals = this.service.getProposals();
     const conflicts = this.service.getConflicts();
     const work = this.service.getWork();
-    const bible = this.service.getBibleFactSummary();
     const grammar = this.plugin.getGrammarSnapshot();
+    const cachedSources = this.service.getCachedChapterSources();
     this.grammarSignature = this.grammarSnapshotSignature(grammar);
 
     const ids = new Set(proposals.map((proposal) => proposal.id));
@@ -222,76 +235,124 @@ export class OwaView extends ItemView {
     if (work.working) this.renderProgress(work);
 
     const tabs = this.contentEl.createDiv({ cls: "owa-tabs" });
-    const grammarTab = tabs.createEl("button", {
-      text: `Grammar (${grammar?.issues.length ?? 0})`,
-      cls: `owa-tab${this.tab === "grammar" ? " is-active" : ""}`,
-    });
-    this.grammarTabButton = grammarTab;
-    grammarTab.addEventListener("click", () => this.setTab("grammar"));
+    this.grammarTabCount = this.tabButton(
+      tabs,
+      "spell-check",
+      "Grammar suggestions",
+      grammar?.issues.length ?? 0,
+      "grammar",
+      () => this.setTab("grammar"),
+    );
 
     if (settings.continuityEnabled) {
-      const reviewTab = tabs.createEl("button", {
-        text: `Review (${proposals.length})`,
-        cls: `owa-tab${this.tab === "review" ? " is-active" : ""}`,
-      });
-      reviewTab.addEventListener("click", () => this.setTab("review"));
-
-      const conflictsTab = tabs.createEl("button", {
-        text: `Conflicts (${conflicts.length})`,
-        cls: `owa-tab${this.tab === "conflicts" ? " is-active" : ""}`,
-      });
-      conflictsTab.addEventListener("click", () => this.setTab("conflicts"));
+      this.tabButton(
+        tabs,
+        "git-compare",
+        "Continuity conflicts",
+        conflicts.length,
+        "continuity",
+        () => this.setTab("continuity"),
+      );
+      this.tabButton(tabs, "files", "Sources", undefined, "sources", () =>
+        this.setTab("sources"),
+      );
+      this.tabButton(
+        tabs,
+        "inbox",
+        "Review proposals",
+        proposals.length,
+        "review",
+        () => this.setTab("review"),
+      );
     }
 
-    const actions = this.contentEl.createDiv({ cls: "owa-actions" });
-    this.renderGrammarAction(actions);
-
-    if (settings.continuityEnabled) {
-      button(actions, "Add facts from files…", () => this.plugin.openAddFactsModal(), {
-        cls: !bible.exists || bible.facts === 0 ? "mod-cta" : undefined,
-        disabled: work.working,
-        icon: "file-plus",
-      });
-      button(actions, "Scan vault", () => void this.service.scanVault(), {
-        disabled: work.working,
-        icon: "search",
-      });
-      button(actions, "Extract current note", () => void this.service.extractCurrentNote(), {
-        disabled: work.working,
-        icon: "file-search",
-      });
-      button(actions, "Check continuity", () => void this.service.checkContinuity(), {
-        disabled: work.working || bible.facts === 0,
-        icon: "list-checks",
-      });
-      if (bible.exists) {
-        button(actions, "Open Story Bible", () => void this.service.openStoryBible(), {
-          icon: "file-text",
-        });
-      }
-
-      this.contentEl.createEl("div", {
-        cls: "owa-bible-summary",
-        text: bible.exists
-          ? `Story Bible: ${bible.path} · ${bible.facts} fact${bible.facts === 1 ? "" : "s"}`
-          : `Story Bible not created yet · ${bible.path}`,
-      });
-    } else {
+    if (!settings.continuityEnabled) {
+      const actions = this.contentEl.createDiv({ cls: "owa-actions" });
+      this.renderGrammarAction(actions);
       this.contentEl.createEl("p", {
         cls: "owa-empty",
         text: "Continuity features are disabled. Grammar checking still works; enable continuity under Settings → Ollama Writing Assistant → Story Bible and continuity.",
       });
+      this.renderGrammar(grammar);
+      this.contentEl.scrollTop = scroll;
+      return;
     }
 
     if (this.tab === "grammar") {
+      const actions = this.contentEl.createDiv({ cls: "owa-actions" });
+      this.renderGrammarAction(actions);
       this.renderGrammar(grammar);
-    } else if (this.tab === "review") {
-      this.renderReview(proposals, work.working);
-    } else {
+    } else if (this.tab === "continuity") {
+      this.renderContinuityActions(work.working);
       this.renderConflicts(conflicts, work.working);
+    } else if (this.tab === "sources") {
+      this.renderSources(cachedSources, work.working);
+    } else {
+      this.renderReview(proposals, work.working);
     }
 
     this.contentEl.scrollTop = scroll;
+  }
+
+  private renderContinuityActions(working: boolean): void {
+    const actions = this.contentEl.createDiv({ cls: "owa-actions" });
+    button(actions, "Check continuity", () => void this.service.checkContinuity(), {
+      disabled: working,
+      icon: "list-checks",
+    });
+  }
+
+  private renderSources(
+    cachedSources: Array<{ path: string; facts: number }>,
+    working: boolean,
+  ): void {
+    const actions = this.contentEl.createDiv({ cls: "owa-actions" });
+    button(actions, "Add Reference Facts", () => this.plugin.openAddFactsModal(), {
+      disabled: working,
+      icon: "file-plus",
+    });
+    button(actions, "Scan Story Files", () => void this.service.scanVault(), {
+      disabled: working,
+      icon: "search",
+    });
+    button(actions, "Extract Current Note", () => void this.service.extractCurrentNote(), {
+      disabled: working,
+      icon: "file-search",
+    });
+
+    const help = this.contentEl.createDiv({ cls: "owa-source-help" });
+    help.createEl("p", {
+      text: "Add Reference Facts: broad extraction from selected reference or canon files. Results go to Review.",
+    });
+    help.createEl("p", {
+      text: "Scan Story Files: chapter extraction from every non-excluded Markdown file. Results go to Review.",
+    });
+    help.createEl("p", {
+      text: "Extract Current Note: chapter extraction from the active note. Results go to Review.",
+    });
+
+    this.contentEl.createEl("h4", {
+      cls: "owa-source-heading",
+      text: "Cached chapter sources",
+    });
+
+    if (cachedSources.length === 0) {
+      this.contentEl.createEl("p", {
+        cls: "owa-empty",
+        text: "No cached chapter sources yet. Scan Story Files or Extract Current Note to populate this list.",
+      });
+      return;
+    }
+
+    const list = this.contentEl.createDiv({ cls: "owa-source-list" });
+    for (const source of cachedSources) {
+      const row = list.createDiv({ cls: "owa-source-row" });
+      row.createSpan({ cls: "owa-source-path", text: source.path });
+      row.createSpan({
+        cls: "owa-source-count",
+        text: `${source.facts} fact${source.facts === 1 ? "" : "s"}`,
+      });
+    }
   }
 
   private renderGrammar(grammar: GrammarSnapshot | null): void {
@@ -436,7 +497,7 @@ export class OwaView extends ItemView {
     if (proposals.length === 0) {
       this.contentEl.createEl("p", {
         cls: "owa-empty",
-        text: "No pending facts. Add facts from files, or scan the vault to propose facts from chapters.",
+        text: "No pending facts. Add Reference Facts, or Scan Story Files to propose facts from chapters.",
       });
       return;
     }
@@ -550,7 +611,7 @@ export class OwaView extends ItemView {
     if (conflicts.length === 0) {
       this.contentEl.createEl("p", {
         cls: "owa-empty",
-        text: "No contradictions found. Scan the vault and accept some facts into the Story Bible, then run Check continuity.",
+        text: "No contradictions found. Scan Story Files and accept some facts into the Story Bible, then run Check continuity.",
       });
       return;
     }

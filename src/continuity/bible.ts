@@ -35,7 +35,7 @@ function parseBullet(text: string): { attribute: string; value: string } {
 
 function extractLinks(text: string): string[] {
   const links: string[] = [];
-  const regex = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+  const regex = /\[\[([^\u005d|#]+)(?:[#|][^\u005d]*)?]]/g;
   for (const match of text.matchAll(regex)) {
     const path = match[1].trim();
     if (path && !links.includes(path)) links.push(path);
@@ -60,8 +60,8 @@ export function parseStoryBible(content: string, biblePath: string): Fact[] {
   const addFact = (rawText: string, vis: Visibility, fromCallout: boolean) => {
     const links = extractLinks(rawText);
     const cleaned = rawText
-      .replace(/\s+—\s+(?:\[\[[^\]]+\]\])(?:[,\s]+\[\[[^\]]+\]\])*\s*$/, "")
-      .replace(/\[\[[^\]]+\]\]/g, "")
+      .replace(/\s+—\s+\[\[[^\u005d]+]](?:[,\s]+\[\[[^\u005d]+]])*\s*$/, "")
+      .replace(/\[\[[^\u005d]+]]/g, "")
       .replace(/\s{2,}/g, " ")
       .trim();
     const parsed = parseBullet(cleaned);
@@ -105,7 +105,7 @@ export function parseStoryBible(content: string, biblePath: string): Fact[] {
       continue;
     }
 
-    const callout = /^>\s*\[!([^\]]+)\]/.exec(line);
+    const callout = /^>\s*\[!([^\u005d]+)]/.exec(line);
     if (callout) {
       inCallout = true;
       visibility = asVisibility(callout[1].trim());
@@ -205,7 +205,7 @@ export function renderStoryBible(
   }
 
   if (out.length <= 5) {
-    out.push("> No facts yet. Run Add facts from files or scan a chapter.", "");
+    out.push("> No facts yet. Run Add Reference Facts or scan a chapter.", "");
   }
 
   return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;

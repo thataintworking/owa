@@ -23,7 +23,7 @@ export interface GrammarIssue {
 
 export type GrammarIgnoreScope = "occurrence" | "everywhere";
 
-export type OwaPanelTab = "grammar" | "review" | "conflicts";
+export type OwaPanelTab = "grammar" | "continuity" | "sources" | "review";
 
 export interface GrammarSnapshot {
   path: string;

@@ -35,7 +35,6 @@ import type {
   GrammarIgnoreScope,
   GrammarIssue,
   GrammarSnapshot,
-  IgnoredGrammarRule,
   OwaPanelTab,
 } from "./types";
 import { confirmCloudConsent } from "./continuity/consent";
@@ -328,8 +327,8 @@ export default class OwaPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "add-facts-from-files",
-      name: "Story Bible: add facts from files…",
+      id: "add-reference-facts",
+      name: "Story Bible: add reference facts",
       callback: () => this.openAddFactsModal(),
     });
 
@@ -340,8 +339,8 @@ export default class OwaPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "scan-vault",
-      name: "Continuity: scan vault for facts",
+      id: "scan-story-files",
+      name: "Continuity: scan story files for facts",
       callback: () => void this.service.scanVault(),
     });
 
@@ -349,12 +348,6 @@ export default class OwaPlugin extends Plugin {
       id: "check-continuity",
       name: "Continuity: check for contradictions",
       callback: () => void this.service.checkContinuity(),
-    });
-
-    this.addCommand({
-      id: "open-story-bible",
-      name: "Story Bible: open",
-      callback: () => void this.service.openStoryBible(),
     });
 
     this.app.workspace.onLayoutReady(() => {
@@ -477,7 +470,7 @@ export default class OwaPlugin extends Plugin {
     if (!issue) return false;
 
     const leaf = this.getLeafForView(view);
-    if (leaf) this.app.workspace.revealLeaf(leaf);
+    if (leaf) void this.app.workspace.revealLeaf(leaf);
 
     view.dispatch({
       selection: { anchor: issue.to },
@@ -588,7 +581,7 @@ export default class OwaPlugin extends Plugin {
       leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf("tab");
       await leaf.setViewState({ type: OWA_VIEW_TYPE, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   openAddFactsModal(): void {
